@@ -27,16 +27,17 @@ Install the library with its matching peer dependencies. It depends on
     "@smthrs/effect-electric": "0.1.0",
     "@electric-sql/client": "1.5.28",
     "@tanstack/db": "0.15.1",
+    "@tanstack/db-sqlite-persistence-core": "0.4.11",
     "@tanstack/electric-db-collection": "0.6.2",
     "effect": "4.1.1"
   }
 }
 ```
 
-To use `persist`, add `@tanstack/db-sqlite-persistence-core` 0.4.11 and a
-host's persistence package, such as `@tanstack/browser-db-sqlite-persistence`
-0.2.36. The versions are exact because the package is tested against them. It
-imports no Node built-in, so it runs in a browser, a Worker, Node and Bun.
+To use `persist`, also add a host's persistence package, such as
+`@tanstack/browser-db-sqlite-persistence` 0.2.36. The versions are exact
+because the package is tested against them. It imports no Node built-in, so it
+runs in a browser, a Worker, Node and Bun.
 
 ## Quickstart
 
@@ -71,7 +72,7 @@ writes the row and waits for its transaction, and runs with
 
 ## Testing
 
-`pnpm exec smthrs test '//packages/effect-electric:test'` starts isolated
+`pnpm --filter @smthrs/effect-electric test` (or `pnpm test` from this package) starts isolated
 Postgres and Electric containers with Docker Compose when the default local stack
 is absent, runs the complete coverage suite, then removes its containers and
 volumes. To supply other services, run `node scripts/test-services.mjs` with both

@@ -73,8 +73,8 @@ client's protocol, subset requests' included, is dropped. See
 
 `pnpm test` runs the suite at 100% coverage of `src/`. The Electric-backed
 suites need Postgres with logical replication and Electric. They read
-`DATABASE_URL` and `ELECTRIC_URL`; the defaults are the services in
-`apps/mvp/docker-compose.yml`, started with `pnpm --filter @smthrs/mvp db:up`.
+`DATABASE_URL` and `ELECTRIC_URL`, or start isolated containers from
+`scripts/test-services.yaml` via `node scripts/test-services.mjs`.
 Each test writes to a scratch schema of its own and drops it. Persisted
 collections run on SQLite files through TanStack DB's own browser persistence
 over `node:sqlite`. A suite skips, with a warning naming the variable, only
