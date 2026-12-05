@@ -5,7 +5,7 @@ Effect `Schema` checks, its reads and mutations are Effects with typed errors,
 and its changes and live query results are `Stream`s. The TanStack DB
 collection stays available for framework bindings such as `@tanstack/react-db`,
 so a view layer renders the same live queries the Effect program writes to.
-`Persistence` keeps a collection's rows on the device in SQLite, and `Outbox`
+`Persistence` keeps a collection's rows on the device in SQLite, `JournalCollection` projects a local shard journal with optimistic command submission, and `Outbox`
 stores writes durably and sends them until they succeed or are refused, or
 until the program takes one back before it is sent. `Migrations` carries both
 across builds: each store declares its versions, and each build brings what an

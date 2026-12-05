@@ -164,13 +164,13 @@ export const make = <Q extends AnyQuery>(
       rows: rows(tanstack),
       changes: (options) => changes(tanstack, options),
       setWindow: (window) =>
-        Effect.try({ try: () => tanstack.utils.setWindow(window), catch: (cause) => new LoadFailed({ cause }) }).pipe(
-          Effect.flatMap((loading) =>
-            loading === true
-              ? Effect.void
-              : Effect.tryPromise({ try: () => loading, catch: (cause) => new LoadFailed({ cause }) })
-          )
-        )
+        Effect.tryPromise({
+          try: async () => {
+            const loading = tanstack.utils.setWindow(window)
+            if (loading !== true) await loading
+          },
+          catch: (cause) => new LoadFailed({ cause })
+        })
     })))
   })
 

@@ -441,5 +441,46 @@ describe("JournalCollection", () => {
       expect(during).toBe(false)
       expect(after).toEqual({ released: true, subscribers: 0, status: "cleaned-up" })
     })
+
+    test("concurrent submits settle independently at their own projection cursors, even when answered out of order", async () => {
+      const local = projection()
+      const settledOrder: Array<string> = []
+      await run(Effect.gen(function*() {
+        const gateFirst = yield* Deferred.make<void>()
+        const gateSecond = yield* Deferred.make<void>()
+        const submit: JournalCollection.Source<Note, string>["submit"] = (mutations) => {
+          const key = mutations[0]?.key
+          if (key === "first") {
+            return Deferred.await(gateFirst).pipe(Effect.andThen(accepting(local)(mutations)))
+          }
+          return Deferred.await(gateSecond).pipe(Effect.andThen(accepting(local)(mutations)))
+        }
+        const collection = yield* notes(local, submit)
+        yield* collection.preload
+        const first = yield* collection.insert(note("first", 1))
+        const second = yield* collection.insert(note("second", 2))
+        const waitFirst = yield* Effect.forkChild(
+          first.persisted.pipe(Effect.tap(() => Effect.sync(() => settledOrder.push("first"))))
+        )
+        const waitSecond = yield* Effect.forkChild(
+          second.persisted.pipe(Effect.tap(() => Effect.sync(() => settledOrder.push("second"))))
+        )
+        // Second submit completes first (cursor 1); first submit must remain pending until cursor 2 commits.
+        yield* Deferred.succeed(gateSecond, undefined)
+        yield* Fiber.join(waitSecond)
+        expect(yield* collection.pendingWrites("second")).toEqual([])
+        expect(yield* collection.pendingWrites("first")).toHaveLength(1)
+        expect(yield* collection.committed).toBe(1)
+        expect(waitFirst.pollUnsafe()).toBeUndefined()
+        yield* Deferred.succeed(gateFirst, undefined)
+        yield* Fiber.join(waitFirst)
+        expect(yield* collection.pendingWrites("first")).toEqual([])
+        expect(yield* collection.isSynced("first")).toBe(true)
+        expect(yield* collection.isSynced("second")).toBe(true)
+        expect(yield* collection.committed).toBe(2)
+        expect(settledOrder).toEqual(["second", "first"])
+        expect(texts(yield* collection.toArray)).toEqual(["first:first", "second:second"])
+      }))
+    })
   })
 })

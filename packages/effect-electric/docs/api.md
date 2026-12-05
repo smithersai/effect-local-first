@@ -1,6 +1,6 @@
 ---
 title: "API reference"
-description: "Every export of @smthrs/effect-electric: the ElectricCollection, SyncPolicy and ShapeProxy namespaces, their models, constructors and errors."
+description: "Every export of @smthrs/effect-electric: the ElectricCollection, ShapeSource, SyncPolicy and ShapeProxy namespaces, their models, constructors and errors."
 ---
 
 The package root exports four namespaces and nothing else:
@@ -98,6 +98,7 @@ interface Options<A extends object, E, R> {
   readonly syncMode?: "eager" | "progressive"
   readonly persist?: Collection.Persist
   readonly retry?: Schedule.Schedule<unknown, ShapeSource.RequestFailed>
+  readonly onValidatedResponse?: (response: Response) => Effect.Effect<void>
   readonly onInsert?: (params: Persist<A>) => Effect.Effect<void, E, R>
   readonly onUpdate?: (params: Persist<A>) => Effect.Effect<void, E, R>
   readonly onDelete?: (params: Persist<A>) => Effect.Effect<void, E, R>
@@ -113,6 +114,7 @@ interface Options<A extends object, E, R> {
 | `syncMode`             | `eager` (the default): the whole shape before the collection is ready. `progressive`: what queries ask for first, then the whole shape. Either way the collection holds every row of the shape, so a device can read all of it without the network. Progressive sync sends subset requests and needs a direct Electric URL; use `eager` with `ShapeProxy`. |
 | `persist`              | `{ schemaVersion }`: keep the rows and Electric's resume state on the device through `Persistence`, which the collection then needs.                                                                                                                                                                                                                       |
 | `retry`                | The sync policy. Defaults to `SyncPolicy.defaultPolicy`.                                                                                                                                                                                                                                                                                                   |
+| `onValidatedResponse`  | Receives the original `Response` once a 2xx batch passes wire checks (before Electric applies it).                                                                                                                                                                                                                                                         |
 | `onInsert`             | Persists optimistic inserts. It must not succeed until Electric has delivered them (`awaitTxId` or `awaitMatch`); failing rolls them back.                                                                                                                                                                                                                 |
 | `onUpdate`, `onDelete` | The same, for updates and deletes.                                                                                                                                                                                                                                                                                                                         |
 
@@ -123,6 +125,8 @@ interface ElectricCollection<A extends object>
   extends Collection.Collection<A, Key, ElectricCollectionUtils<Row<unknown>>>
 {
   readonly sync: Stream.Stream<SyncEvent>
+  readonly applied: Stream.Stream<void>
+  readonly currentApplied: Effect.Effect<void>
   readonly reconnect: Effect.Effect<void>
   readonly evict: Effect.Effect<void>
   readonly awaitTxId: (txid: number, timeout: Duration.Input) => Effect.Effect<void, AwaitTimeout | SyncFailed>
@@ -260,6 +264,7 @@ source of its shape stream. Without a layer it is `fetchSource`.
 
 ```ts
 interface Source {
+  readonly cacheNamespace?: string | undefined
   readonly request: (url: string, init: RequestInit) => Effect.Effect<Response, RequestFailed>
 }
 const ShapeSource: Context.Reference<Source>
@@ -412,13 +417,13 @@ class Refused extends Data.TaggedError("Refused")<{
 }> {}
 ```
 
-| Model        | Fields                                                                                                                                                                                                                              |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Connection` | `url: string`, `secret?: Redacted<string>`, `secretAs?: SecretAs`, `sourceId?: string`                                                                                                                                              |
-| `SecretAs`   | `"parameter"` (Electric's `secret` query parameter; the default) or `"bearer"` (`authorization: Bearer <secret>`, for a gateway in front of Electric)                                                                               |
-| `Shape`      | `table: string`, `where?: string`, `params?: Readonly<Record<string, string>>`, `columns?: ReadonlyArray<string>` (the only columns sent; every column when omitted)                                                                |
-| `Cache`      | `"no-store"` (every response `private, no-store`; the default) or `"public"` (Electric's caching headers pass through, unless `rowAccess` is set)                                                                                   |
-| `Options<R>` | everything in `Connection`, and `shape: Shape \| Effect<Shape, Refused, R>`, `cache?: Cache`, `maxGuardedBodyBytes?: number` (16 MiB, `defaultMaxGuardedBodyBytes`, unless set), `name?: string`, `metric?: Metric.Counter<number>` |
+| Model        | Fields                                                                                                                                                                                                                                                                                               |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Connection` | `url: string`, `secret?: Redacted<string>`, `secretAs?: SecretAs`, `sourceId?: string`                                                                                                                                                                                                               |
+| `SecretAs`   | `"parameter"` (Electric's `secret` query parameter; the default) or `"bearer"` (`authorization: Bearer <secret>`, for a gateway in front of Electric)                                                                                                                                                |
+| `Shape`      | `table: string`, `where?: string`, `params?: Readonly<Record<string, string>>`, `columns?: ReadonlyArray<string>` (the only columns sent; every column when omitted)                                                                                                                                 |
+| `Cache`      | `"no-store"` (every response `private, no-store`; the default) or `"public"` (Electric's caching headers pass through, unless `rowAccess` is set)                                                                                                                                                    |
+| `Options<R>` | everything in `Connection`, and `shape: Shape \| Effect<Shape, Refused, R>`, `rowAccess?: { keyColumns, allows, retryIfDenied?, validate? }`, `cache?: Cache`, `maxGuardedBodyBytes?: number` (16 MiB, `defaultMaxGuardedBodyBytes`, unless set), `name?: string`, `metric?: Metric.Counter<number>` |
 
 `make` serves one shape, fixed or decided per request, and answers a
 `Refused` with its status; `config` reads `ELECTRIC_URL`, `ELECTRIC_SECRET`,

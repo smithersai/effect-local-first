@@ -67,6 +67,9 @@ scope.
   its collections with it, so they get the same scope, schema and Effects.
 - `Collection.persisted` keeps one device's own rows across reloads, such as
   writes a server refused.
+- `JournalCollection.make` projects a node's local shard journal into an
+  in-memory collection with cursor tracking (`committed`, `initialSync`,
+  `reached`) and optimistic command submission (`Source.submit`).
 - `LiveQuery.make` joins, filters, orders and windows collections. A query
   with `orderBy` and `limit` moves its window with `setWindow`, which succeeds
   once the rows the window needs have loaded.

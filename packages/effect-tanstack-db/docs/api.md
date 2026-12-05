@@ -1,12 +1,20 @@
 ---
 title: "API reference"
-description: "Every export of @smthrs/effect-tanstack-db: the Collection, LiveQuery, Query, Persistence, Outbox and Migrations namespaces, their models, constructors, metrics and errors."
+description: "Every export of @smthrs/effect-tanstack-db: the Collection, JournalCollection, LiveQuery, Query, Persistence, Outbox and Migrations namespaces, their models, constructors, metrics and errors."
 ---
 
-The package root exports six namespaces and nothing else:
+The package root exports seven namespaces and nothing else:
 
 ```ts
-import { Collection, LiveQuery, Migrations, Outbox, Persistence, Query } from "@smthrs/effect-tanstack-db"
+import {
+  Collection,
+  JournalCollection,
+  LiveQuery,
+  Migrations,
+  Outbox,
+  Persistence,
+  Query
+} from "@smthrs/effect-tanstack-db"
 ```
 
 ## `Collection`
@@ -239,6 +247,55 @@ type Key = string | number
 | `LoadFailed`        | `cause: unknown`                                                | A live query could not be constructed, or rows could not load. `cause` is the original construction or loading failure.                                |
 
 All three are `Data.TaggedError`s, so `Effect.catchTag` narrows them.
+
+## `JournalCollection`
+
+### `JournalCollection.make`
+
+```ts
+const make: <A extends object, K extends Key>(options: {
+  readonly id: string
+  readonly schema: RowSchema<A>
+  readonly getKey: (row: A) => K
+  readonly source: Source<A, K>
+}) => Effect.Effect<Journal<A, K>, never, Scope.Scope>
+```
+
+An in-memory collection fed by a node's local projection of a shard journal,
+cleaned up and unsubscribed from `source.batches` when the scope closes (closing
+waits for in-flight submits to interrupt and the batch stream's finalizers to
+finish). Each batch is applied in one sync transaction (`snapshot: true`
+replaces every row); the first batch marks the collection ready. Optimistic
+writes submit through `source.submit` and settle once the collection has
+committed a batch whose `through` cursor is at least the cursor `submit`
+returned. A source stream that dies before its first batch fails `preload` with
+`Collection.LoadFailed`.
+
+### `JournalCollection.Journal<A, K>`
+
+```ts
+interface Journal<A extends object, K extends Key> extends Collection<A, K> {
+  readonly committed: Effect.Effect<number | undefined>
+  readonly initialSync: Effect.Effect<void, JournalStopped>
+  readonly reached: (through: number) => Effect.Effect<void, JournalStopped>
+}
+```
+
+| Field         | Does                                                                                                                                                 |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `committed`   | The `Batch.through` cursor of the last batch committed in the current run, or `undefined` before the first batch.                                    |
+| `initialSync` | Completes once the run's first batch (the initial snapshot) has been committed; fails with `JournalStopped` if the run stops first.                  |
+| `reached`     | Completes once a batch with `through >= target` has been committed (immediately if already committed); fails with `JournalStopped` if the run stops. |
+
+### Models and errors
+
+| Export            | Shape / Meaning                                                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RowChange<A, K>` | `{ readonly type: "insert" \| "update"; readonly value: A } \| { readonly type: "delete"; readonly key: K }`                                         |
+| `Batch<A, K>`     | `{ readonly snapshot: boolean; readonly through: number; readonly changes: ReadonlyArray<RowChange<A, K>> }`                                         |
+| `Mutation<A, K>`  | `{ readonly type: "insert" \| "update" \| "delete"; readonly key: K; readonly value: A }`                                                            |
+| `Source<A, K>`    | `{ readonly batches: Stream.Stream<Batch<A, K>>; readonly submit: (mutations: ReadonlyArray<Mutation<A, K>>) => Effect.Effect<number, unknown> }`    |
+| `JournalStopped`  | `Data.TaggedError("JournalStopped")` with `id: string` and `reason: "closed" \| "failed" \| "ended"` when the source stops before applying a cursor. |
 
 ## `LiveQuery`
 

@@ -70,8 +70,18 @@ test("retry-after is read as delay seconds or an HTTP date, capped, and ignored 
   expect(SyncPolicy.retryAfterMs(" 0 ", now)).toBe(0)
   expect(SyncPolicy.retryAfterMs("Mon, 02 Nov 2026 10:00:30 GMT", now)).toBe(30_000)
   expect(SyncPolicy.retryAfterMs("Mon, 02 Nov 2026 09:59:00 GMT", now)).toBe(0)
+  expect(SyncPolicy.retryAfterMs("Tue, 03 Nov 2026 10:00:00 GMT", now)).toBe(SyncPolicy.MAX_RETRY_AFTER_MS)
   expect(SyncPolicy.retryAfterMs("86400", now)).toBe(SyncPolicy.MAX_RETRY_AFTER_MS)
-  for (const malformed of [null, "", "-1", "1.5", "5s", "soon"]) {
+  for (const malformed of [undefined, null, "", "   ", "-1", "1.5", "5s", "soon"]) {
     expect(SyncPolicy.retryAfterMs(malformed, now)).toBeUndefined()
   }
+})
+
+test("respectingRetryAfter keeps the schedule delay when retryAfterMs is 0", async () => {
+  const policy = SyncPolicy.respectingRetryAfter(Schedule.exponential("250 millis"))
+  const waits = await delaysAfter(policy, [
+    new ShapeSource.RequestFailed({ status: 429, retryAfterMs: 0 }),
+    new ShapeSource.RequestFailed({ status: 429, retryAfterMs: 1_000 })
+  ])
+  expect(waits).toEqual([250, 1_000])
 })

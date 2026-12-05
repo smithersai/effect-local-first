@@ -204,6 +204,21 @@ describe("a gated source", () => {
     expect(Exit.isFailure(exit)).toBe(true)
     expect(sent).toBe(0)
   })
+
+  test("interrupting a request waiting on a closed gate cancels it so opening later never sends it", async () => {
+    let sent = 0
+    const recording: ShapeSource.Source = { request: () => Effect.sync(() => (sent += 1, new Response("[]"))) }
+    await Effect.runPromise(Effect.gen(function*() {
+      const open = yield* SubscriptionRef.make(false)
+      const source = ShapeSource.gated(recording, SubscriptionRef.changes(open))
+      const waiting = yield* Effect.forkChild(source.request("https://example.test/v1/shape?offset=-1", {}))
+      yield* Effect.yieldNow
+      yield* Fiber.interrupt(waiting)
+      yield* SubscriptionRef.set(open, true)
+      yield* Effect.yieldNow
+      expect(sent).toBe(0)
+    }))
+  })
 })
 
 describe("the faulty source", () => {

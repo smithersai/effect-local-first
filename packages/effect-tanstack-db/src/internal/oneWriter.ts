@@ -24,10 +24,13 @@
  */
 
 import type { SyncConfig } from "@tanstack/db"
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type { Lock } from "../Outbox.ts"
 import { wholeTransactions } from "./wholeTransactions.ts"
+
+class StartFailed extends Data.TaggedError("StartFailed")<{ readonly cause: unknown }> {}
 
 type Params = Parameters<SyncConfig<object, string | number>["sync"]>[0]
 
@@ -94,7 +97,7 @@ export const oneWriter = <C extends { readonly sync: (params: never) => unknown 
             session = cleanupOf(role === "writer" ? writing(recorded) : source(watching(params)))
             options.became(role)
           },
-          catch: (error) => error
+          catch: (cause) => new StartFailed({ cause })
         })
       // The program's turn: write once it holds the lock, watching until then; stolen, watch and wait again. A writer
       // lets the lock go only once the database has stored what it committed, so none of its commits lands after the
@@ -110,7 +113,10 @@ export const oneWriter = <C extends { readonly sync: (params: never) => unknown 
         yield* Effect.sync(stopSession)
       })).pipe(
         Effect.forever,
-        Effect.catch((error) => Effect.andThen(options.failed(error), Effect.sync(() => params.markError(error))))
+        Effect.catchTag(
+          "StartFailed",
+          ({ cause }) => Effect.andThen(options.failed(cause), Effect.sync(() => params.markError(cause)))
+        )
       )
       const stop = options.fork(turn)
       return {
