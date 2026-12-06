@@ -233,8 +233,12 @@ export const local = <A extends object, K extends Key>(options: {
 }): Local<A, K> => {
   const migrations = options.migrations ?? []
   const first = options.first ?? 1
-  if (!Number.isInteger(first) || first < 1) {
+  if (!Number.isSafeInteger(first) || first < 1) {
     throw new InvalidDeclaration({ store: options.id, message: "a version is a whole number from 1" })
+  }
+  const schemaVersion = first + (options.versions.length - 1)
+  if (!Number.isSafeInteger(schemaVersion)) {
+    throw new InvalidDeclaration({ store: options.id, message: "the last version exceeds the safe integer range" })
   }
   history(options.id, options.versions, migrations, options.discard !== true)
   return {
@@ -242,7 +246,7 @@ export const local = <A extends object, K extends Key>(options: {
     id: options.id,
     schema: options.versions[options.versions.length - 1] as Row<A>,
     getKey: options.getKey,
-    schemaVersion: first + options.versions.length - 1,
+    schemaVersion,
     first,
     versions: options.versions,
     migrations,

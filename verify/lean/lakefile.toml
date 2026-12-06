@@ -1,0 +1,9 @@
+name = "LocalFirst"
+defaultTargets = ["LocalFirst", "fence-oracle"]
+
+[[lean_lib]]
+name = "LocalFirst"
+
+[[lean_exe]]
+name = "fence-oracle"
+root = "Main"

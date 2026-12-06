@@ -1,0 +1,15 @@
+name: Uphill
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  metrics:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: wevm/uphill@86db4167606025a07deff65b3059a3f284b2fc7b
+        with:
+          comment: "false"
+          version: v0.0.14

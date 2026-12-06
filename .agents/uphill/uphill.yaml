@@ -1,0 +1,7 @@
+verification:
+  title: Source audit and model pins
+  run: python3 .agents/uphill/metrics.py
+  audit-current:
+    description: Every audited boundary agrees with the checked-in inventory.
+  pins-current:
+    description: Production source spans agree with reviewed model pins.

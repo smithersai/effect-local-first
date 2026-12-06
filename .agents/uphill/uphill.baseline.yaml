@@ -1,0 +1,3 @@
+verification:
+  audit-current: { baseline: pass }
+  pins-current: { baseline: pass }

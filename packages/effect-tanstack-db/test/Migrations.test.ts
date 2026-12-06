@@ -174,6 +174,11 @@ describe("declarations", () => {
     expect(refusal(() => Migrations.synced({ id: "s", version: 1.5, schema: Note }))).toBe(
       "a version is a whole number from 1"
     )
+    const lastPair = (first: number) =>
+      Migrations.local({ id: "l", first, versions: [NoteV1, NoteV2], migrations: [toV2], getKey: (row) => row.id })
+    expect(lastPair(Number.MAX_SAFE_INTEGER - 1).schemaVersion).toBe(Number.MAX_SAFE_INTEGER)
+    expect(refusal(() => lastPair(Number.MAX_SAFE_INTEGER))).toBe("the last version exceeds the safe integer range")
+    expect(refusal(() => lastPair(2 ** 53))).toBe("a version is a whole number from 1")
     expect(refusal(() => Migrations.local({ id: "l", versions: [NoteV1], getKey: (row) => row.id, first: 0 }))).toBe(
       "a version is a whole number from 1"
     )

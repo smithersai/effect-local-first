@@ -22,6 +22,19 @@ describe("errorName", () => {
     expect(errorName(null)).toBe("object")
   })
 
+  test("validates tags before logging and never coerces a tag object", () => {
+    for (const tag of ["private text", "a".repeat(129), { toString: () => "PrivateIdentifier" }]) {
+      expect(errorName({ _tag: tag })).toBe("object")
+    }
+  })
+
+  test("terminates on cyclic wrapper causes", () => {
+    const wrapper = { _tag: "UnknownError", cause: {} }
+    wrapper.cause = { _tag: "UnknownError", cause: wrapper }
+    expect(errorName(wrapper)).toBe("object")
+    expect(errorName({ _tag: "UnknownError" })).toBe("undefined")
+  })
+
   test("names a wrapper it is told to unwrap by what it wraps, however deep", () => {
     expect(errorName(new Wrapper({ cause: new Wrapper({ cause: new RangeError("x") }) }), ["Wrapper"])).toBe(
       "RangeError"

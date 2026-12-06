@@ -1,0 +1,76 @@
+{
+  "journal": {
+    "wait": {
+      "path": "packages/effect-tanstack-db/src/JournalCollection.ts",
+      "start": "    const wait =",
+      "end": "    }\n    const reached",
+      "sha256": "b77902a0c5f237654c97170af8fb083c2ae65ec0f0b17ce25487dd8dc88042d9"
+    },
+    "advance": {
+      "path": "packages/effect-tanstack-db/src/JournalCollection.ts",
+      "start": "    const advance =",
+      "end": "    }\n    const stop",
+      "sha256": "e4dd3afd11f40ec78534a7e489c37e29ae9a4a915ab7951ca964b979695c7ef7"
+    },
+    "commit": {
+      "path": "packages/effect-tanstack-db/src/JournalCollection.ts",
+      "start": "                begin()",
+      "end": "                advance(on, batch.through)",
+      "sha256": "b1ac58862f6ee63427f4397502bf244eb0757460f07d44f9bd1370b2b984e430"
+    }
+  },
+  "electric": {
+    "certify": {
+      "path": "packages/effect-electric/src/ElectricCollection.ts",
+      "start": "    const certify =",
+      "end": "    }\n    const publish",
+      "sha256": "16072a8eba14708048668331ad90823d0c26fece8670ce5901e6e3a9a332f7cb"
+    },
+    "deliver": {
+      "path": "packages/effect-electric/src/ElectricCollection.ts",
+      "start": "          const batch = accepted",
+      "end": "          if (receipt === true)",
+      "sha256": "1b1c192c87e2cc3f8c6fdc9bc37ff0e5db4418cf58248fd3dbc027e4888687c4"
+    },
+    "install": {
+      "path": "packages/effect-electric/src/ElectricCollection.ts",
+      "start": "        installed = getMetadata",
+      "end": "        certify()",
+      "sha256": "c594f54df86846f199f261b841524e8672ce96722668ec01ddf1bada57cfb110"
+    }
+  },
+  "migration": {
+    "declaration": {
+      "path": "packages/effect-tanstack-db/src/Migrations.ts",
+      "start": "  const first = options.first",
+      "end": "    discard: options.discard === true",
+      "sha256": "e98c2447afaf586609847eda147b005a5cc46fc6f122d84be9cb97b81f4356d7"
+    },
+    "history": {
+      "path": "packages/effect-tanstack-db/src/Migrations.ts",
+      "start": "const history =",
+      "end": "\n}\n",
+      "sha256": "532ad8b6d3aeeddd7454ede9cd4de21ecef7f1dfd62887d56f77f101e02e7fc2"
+    },
+    "forward": {
+      "path": "packages/effect-tanstack-db/src/Migrations.ts",
+      "start": "const forward =",
+      "end": "\n}\n",
+      "sha256": "389b4730b236935333fad020a1e327b856e8d835c9f1f3d7b79e60c16bc1f230"
+    },
+    "dispatch": {
+      "path": "packages/effect-tanstack-db/src/Migrations.ts",
+      "start": "      const from = now!.schema_version",
+      "end": "forward(store, from, row) : kept(reason) }))",
+      "sha256": "2d3c5ea797e653fdd0601fb213ccec6e0987fc21a154f0e34296a186147dec21"
+    }
+  },
+  "redaction": {
+    "errorName": {
+      "path": "packages/effect-tanstack-db/src/internal/errorName.ts",
+      "start": "export const errorName =",
+      "end": "\n}\n",
+      "sha256": "bb4077f0b9f01f7dca38703c1b7d424c72c1e82dde2a08db1c4b982781bc2311"
+    }
+  }
+}
