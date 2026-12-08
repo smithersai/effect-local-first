@@ -6,6 +6,18 @@ Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm lint`, `pnpm circular`
 
 The TanStack patches under patches/ implement incremental query publication, pending transaction recovery, and SQLite batching. Consuming pnpm workspaces must copy the matching patch files and patchedDependencies entries into their own root.
 
+## Use from a coding agent
+
+[`skills/effect-local-first/SKILL.md`](skills/effect-local-first/SKILL.md) teaches a coding agent to write Effect code against both packages: the install check, the quickstart with its output, the rules for scopes, mutations and live queries, the typed errors, and a map of every module. Install it into Claude Code, Codex, Cursor or any agent the [skills CLI](https://github.com/vercel-labs/skills) supports:
+
+```sh
+npx skills add smithersai/effect-local-first
+```
+
+There is no MCP server. Both libraries run inside the program that imports them, so an agent uses them by writing code. `packages/effect-tanstack-db/test/Skill.test.ts` runs the quickstart the skill shows and compares the skill's module, error and version lists to the code. The skill is not in the npm tarballs.
+
+Neither package is on npm yet. The skill and both package READMEs give the registry check and the build-from-checkout route.
+
 ## Release
 
 The manual [release workflow](.github/workflows/release.yml) verifies the source, installs the packed output in a clean consumer, and publishes that same tarball. Configure the npm GitHub Actions trusted publisher for this repository with workflow filename `release.yml` and environment `npm-publish`. Publish TanStack DB before Electric at a new dependency version.

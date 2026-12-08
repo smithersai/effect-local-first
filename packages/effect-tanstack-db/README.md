@@ -17,6 +17,8 @@ older one stored to its own before anything reads it.
 
 This release uses the TanStack patches in the [workspace setup](../../README.md). Apply the matching patches in the consuming workspace before using persistence, incremental live queries, or the outbox.
 
+`@smthrs/effect-tanstack-db` is not on npm yet. Run `npm view @smthrs/effect-tanstack-db version`: a version number means the first release has shipped and the dependencies below install as written. Until then, build the tarball from a checkout of this repository with `pnpm install --frozen-lockfile`, `pnpm build` and `node tools/packed-consumer.mjs artifacts`, and depend on `artifacts/smthrs-effect-tanstack-db-0.1.0.tgz` by path.
+
 Install the library with its matching peer dependencies.
 
 ```json
