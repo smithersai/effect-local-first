@@ -20,7 +20,7 @@ Check the registry first:
 npm view @smthrs/effect-tanstack-db version
 ```
 
-If that prints a version, add the package and its peers at these exact versions: `effect` 4.1.1, `@tanstack/db` 0.15.1 and `@tanstack/db-sqlite-persistence-core` 0.4.11. Add `@tanstack/offline-transactions` 1.1.3 only when you use `Outbox`.
+If that prints a version, add the package and its peers at these supported versions: `effect` 4.1.1 || ^4.2.1, `@tanstack/db` 0.15.1 and `@tanstack/db-sqlite-persistence-core` 0.4.11. Add `@tanstack/offline-transactions` 1.1.3 only when you use `Outbox`.
 
 If it fails with `E404`, the first release has not shipped. Build the packages from a checkout instead:
 

@@ -27,7 +27,7 @@ Install the library with its matching peer dependencies.
     "@smthrs/effect-tanstack-db": "0.1.0",
     "@tanstack/db": "0.15.1",
     "@tanstack/db-sqlite-persistence-core": "0.4.11",
-    "effect": "4.1.1"
+    "effect": "4.1.1 || ^4.2.1"
   }
 }
 ```
