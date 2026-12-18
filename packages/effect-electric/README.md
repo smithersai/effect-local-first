@@ -31,7 +31,7 @@ Install the library with its matching peer dependencies. It depends on
     "@tanstack/db": "0.15.1",
     "@tanstack/db-sqlite-persistence-core": "0.4.11",
     "@tanstack/electric-db-collection": "0.6.2",
-    "effect": "4.1.1"
+    "effect": "4.1.1 || ^4.2.1"
   }
 }
 ```
