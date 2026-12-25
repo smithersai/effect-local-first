@@ -11,6 +11,7 @@ import {
   Option,
   Queue,
   References,
+  Scheduler,
   Scope,
   Stream,
   Tracer
@@ -303,6 +304,58 @@ describe("a write", () => {
     expect(seen).toEqual({ refused: true, rows: ["a"] })
     expect(retainedKeys(world.storage).length).toBe(0)
     expect(world.sent).toEqual([])
+  })
+
+  test("whose caller stops once its row shows is still stored, sent once, and settles", async () => {
+    const world = await setup([])
+    await scoped(Effect.gen(function*() {
+      const { notes, outbox } = yield* start(world)
+      // As a form that closes once its row shows: the row shows inside `mutate`, so `transact` is still running then.
+      const first = yield* Effect.raceFirst(
+        Effect.as(notes.awaitRow((row) => row.id === "a", "1 second"), "shown"),
+        Effect.as(save(outbox, notes, note("a", 1)), "queued")
+      )
+      expect(first).toBe("shown")
+      expect(texts(yield* notes.toArray)).toEqual(["a"])
+      yield* Effect.promise(() => until(() => expect(world.sent.map((send) => send.idempotencyKey)).toEqual(["a"])))
+      expect(retainedKeys(world.storage)).toHaveLength(1)
+      // The caller never got its `Write`; the receipt is the live one.
+      const write = Option.getOrThrow(yield* outbox.admission("save", "a"))
+      yield* Queue.offer(world.outcomes, "ok")
+      yield* write.settled
+      expect(world.sent).toEqual([{ rows: [note("a", 1)], idempotencyKey: "a" }])
+      expect(yield* notes.toArray).toEqual([])
+      expect(retainedKeys(world.storage)).toEqual([])
+    }))
+  })
+
+  test("interrupted at any turn either shows and sends nothing, or is sent once", async () => {
+    const shown = new Set<number>()
+    for (let turns = 0, returned = false; !returned; turns++) {
+      const world = await setup([])
+      await scoped(Effect.gen(function*() {
+        const { notes, outbox } = yield* start(world)
+        // The least budget every supported Effect makes progress with: from its rows on, each step is its own turn.
+        const caller = yield* Effect.forkChild(
+          save(outbox, notes, note("a", 1)).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 3))
+        )
+        for (let turn = 0; turn < turns; turn++) yield* Effect.yieldNow
+        yield* Fiber.interrupt(caller)
+        returned = Exit.isSuccess(yield* Fiber.await(caller))
+        const rows = texts(yield* notes.toArray)
+        if (!returned) shown.add(rows.length)
+        // Writes are sent in order, so once the next one settles, this one was sent or never will be.
+        yield* Queue.offerAll(world.outcomes, ["ok", "ok"])
+        const next = yield* save(outbox, notes, note("b", 2))
+        yield* next.settled
+        const sent = world.sent.map((send) => send.idempotencyKey)
+        expect({ turns, sent }).toEqual({ turns, sent: [...rows, "b"] })
+        expect(yield* notes.toArray).toEqual([])
+        expect(retainedKeys(world.storage)).toEqual([])
+      }))
+    }
+    // The interrupt landed on both sides of the row showing.
+    expect(shown).toEqual(new Set([0, 1]))
   })
 })
 

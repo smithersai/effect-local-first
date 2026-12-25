@@ -689,6 +689,10 @@ interface Status {
 rolls back. `Write.settled` succeeds once the mutation succeeded, and fails
 with `TransactionFailed` when the write rolled back.
 
+A `transact` interrupted before its rows show writes nothing. Interrupted once
+they show, as when a form closes on seeing its row, the write is still stored
+and sent; `admission` reads its receipt, and `withdraw` takes it back.
+
 #### Taking a write back
 
 `withdraw(idempotencyKey)` takes back a stored write that is waiting to be

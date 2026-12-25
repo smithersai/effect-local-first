@@ -281,6 +281,7 @@ export interface Service {
    * Writes through mutation `name`: `mutate` runs at once, synchronously, inside the write, so its inserts, updates
    * and deletes show as optimistic rows until the write settles. Fails with `NotAdmitted` when this program doesn't
    * lead the outbox, and with `mutate`'s `MutationRefused`, after rolling the write back, when a change is refused.
+   * Interrupted once its rows show, the write is still stored and sent: `admission` reads its receipt.
    * The current span, if any, is stored with the write, and every send links to it.
    */
   readonly transact: (
@@ -1238,6 +1239,9 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
             ...(options.upgrade === undefined ? {} : { versions: options.upgrade.stamp }),
             ...(stamp === undefined ? {} : { principal: stamp })
           }
+          const admission = yield* Deferred.make<void, NotAdmitted>()
+          // From here to `commit`, yield nothing but a failure already rolled back: a caller interrupted between them
+          // would leave rows showing that nothing stores, sends or rolls back.
           const offline = executor.createOfflineTransaction({
             mutationFnName: name,
             idempotencyKey,
@@ -1265,7 +1269,6 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
             offline.rollback()
             return yield* Effect.die(error)
           }
-          const admission = yield* Deferred.make<void, NotAdmitted>()
           admissions.set(transaction.id, admission)
           admissionMetadata.set(transaction.id, metadata)
           live.set(

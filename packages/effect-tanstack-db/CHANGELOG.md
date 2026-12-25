@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- Interrupting `Outbox.transact` as its rows show no longer strands them. A
+  caller stopped then, such as a form that closes on seeing its row, left rows
+  showing that were never stored, sent or rolled back, and writing them again
+  failed with `MutationRefused`. The write is now stored and sent.
 - A parked write is handed to its feature only while it is still the
   principal's. The outbox chose the parked writes once at start, so a
   principal change while one feature's `parked` callback was pending handed
