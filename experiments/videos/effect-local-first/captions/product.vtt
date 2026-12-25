@@ -1,0 +1,70 @@
+WEBVTT
+
+1
+00:00:00.300 --> 00:00:06.800
+Finish a todo and it leaves the list of open ones. Here is that
+example in effect-tanstack-db, from code to checked output.
+
+2
+00:00:07.200 --> 00:00:12.000
+The packages are not on npm yet, so start from a checkout of the repository.
+
+3
+00:00:12.200 --> 00:00:16.300
+Install once. After that, this example needs no server and no network.
+
+4
+00:00:16.700 --> 00:00:21.100
+First, describe a todo with an Effect Schema.
+
+5
+00:00:21.300 --> 00:00:25.800
+Collection.local makes an in-memory table whose rows must match it.
+
+6
+00:00:26.200 --> 00:00:30.600
+Next, ask for the todos that are not done, sorted by title.
+
+7
+00:00:30.800 --> 00:00:35.300
+This is a live query. You write it once and it follows the collection.
+
+8
+00:00:35.700 --> 00:00:39.900
+Insert two todos. Both are open, so both show up in the query.
+
+9
+00:00:40.100 --> 00:00:44.300
+They come back as Ship it, then Write the docs, because the query sorts by title.
+
+10
+00:00:44.700 --> 00:00:48.100
+Now mark the first one done.
+
+11
+00:00:48.300 --> 00:00:52.300
+The collection still has two rows. The query drops to one, with no refresh.
+
+12
+00:00:52.700 --> 00:00:56.700
+Then try to insert a second row with id 2.
+
+13
+00:00:56.900 --> 00:01:01.300
+It is refused with a typed error. Effect.flip turns that error into a value to print.
+
+14
+00:01:01.700 --> 00:01:06.100
+This is the real output from running the file.
+
+15
+00:01:06.300 --> 00:01:11.300
+Each line matches one step: two open, one open, the same as a stream, and the refusal.
+
+16
+00:01:11.700 --> 00:01:16.300
+If your four lines match, it worked. The repository has a test for exactly this.
+
+17
+00:01:16.500 --> 00:01:20.800
+To keep rows after a restart, look at Collection.persisted next.
