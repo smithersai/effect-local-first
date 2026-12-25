@@ -1,0 +1,102 @@
+{
+  "date": "2026-12-25",
+  "own": {
+    "@smthrs/effect-tanstack-db": {
+      "url": "https://registry.npmjs.org/@smthrs%2Feffect-tanstack-db",
+      "status": 404
+    },
+    "@smthrs/effect-electric": {
+      "url": "https://registry.npmjs.org/@smthrs%2Feffect-electric",
+      "status": 404
+    }
+  },
+  "field": {
+    "rxdb": {
+      "url": "https://registry.npmjs.org/rxdb",
+      "first": "2016-11-16",
+      "latest": "17.8.0",
+      "latestDate": "2026-12-23",
+      "effect": "none"
+    },
+    "@rocicorp/zero": {
+      "url": "https://registry.npmjs.org/@rocicorp%2Fzero",
+      "first": "2024-10-03",
+      "latest": "1.13.0",
+      "latestDate": "2026-12-11",
+      "effect": "none"
+    },
+    "@powersync/web": {
+      "url": "https://registry.npmjs.org/@powersync%2Fweb",
+      "first": "2024-04-24",
+      "latest": "2.7.2",
+      "latestDate": "2026-12-09",
+      "effect": "none"
+    },
+    "@livestore/livestore": {
+      "url": "https://registry.npmjs.org/@livestore%2Flivestore",
+      "first": "2023-09-22",
+      "latest": "0.5.1",
+      "latestDate": "2026-11-23",
+      "effect": "peer"
+    },
+    "jazz-tools": {
+      "url": "https://registry.npmjs.org/jazz-tools",
+      "first": "2024-04-05",
+      "latest": "2.0.0-beta.11",
+      "latestDate": "2026-12-17",
+      "effect": "optional peer"
+    }
+  },
+  "upstream": {
+    "url": "https://registry.npmjs.org/@tanstack%2Fdb",
+    "pin": "0.15.1",
+    "pinDate": "2026-10-18",
+    "latest": "1.0.0-rc.1.10",
+    "newer": [
+      {
+        "version": "0.15.2",
+        "date": "2026-10-21"
+      },
+      {
+        "version": "1.0.0-rc.1",
+        "date": "2026-10-29"
+      },
+      {
+        "version": "1.0.0-rc.1.1",
+        "date": "2026-10-31"
+      },
+      {
+        "version": "1.0.0-rc.1.2",
+        "date": "2026-11-03"
+      },
+      {
+        "version": "1.0.0-rc.1.3",
+        "date": "2026-11-03"
+      },
+      {
+        "version": "1.0.0-rc.1.4",
+        "date": "2026-11-06"
+      },
+      {
+        "version": "1.0.0-rc.1.5",
+        "date": "2026-11-11"
+      },
+      {
+        "version": "1.0.0-rc.1.6",
+        "date": "2026-11-27"
+      },
+      {
+        "version": "1.0.0-rc.1.7",
+        "date": "2026-12-02"
+      },
+      {
+        "version": "1.0.0-rc.1.8",
+        "date": "2026-12-10"
+      },
+      {
+        "version": "1.0.0-rc.1.10",
+        "date": "2026-12-16"
+      }
+    ]
+  }
+}

@@ -1,0 +1,243 @@
+{
+  "node": "v26.15.1",
+  "server": "local stand-in, not Electric",
+  "nextOffset": "offset=1_0",
+  "rows": {
+    "first": [
+      "Ship it",
+      "Write the docs"
+    ],
+    "held": [
+      "Ship it",
+      "Write the docs"
+    ],
+    "last": [
+      "Ship it",
+      "Tell someone",
+      "Write the docs"
+    ]
+  },
+  "log": [
+    {
+      "ms": 19.3,
+      "lane": "sync",
+      "name": "Sent",
+      "detail": ""
+    },
+    {
+      "ms": 37,
+      "lane": "server",
+      "name": "request",
+      "detail": "offset=-1"
+    },
+    {
+      "ms": 37.1,
+      "lane": "server",
+      "name": "200",
+      "detail": "2 inserts"
+    },
+    {
+      "ms": 48.4,
+      "lane": "sync",
+      "name": "Succeeded",
+      "detail": ""
+    },
+    {
+      "ms": 51,
+      "lane": "sync",
+      "name": "Sent",
+      "detail": ""
+    },
+    {
+      "ms": 57,
+      "lane": "rows",
+      "name": "2",
+      "detail": "after preload"
+    },
+    {
+      "ms": 58.5,
+      "lane": "sync",
+      "name": "Sent",
+      "detail": ""
+    },
+    {
+      "ms": 64.5,
+      "lane": "server",
+      "name": "request",
+      "detail": "offset=1_0 live"
+    },
+    {
+      "ms": 64.6,
+      "lane": "server",
+      "name": "503",
+      "detail": "retry-after: 1"
+    },
+    {
+      "ms": 66.2,
+      "lane": "sync",
+      "name": "Failed",
+      "detail": "503"
+    },
+    {
+      "ms": 1069.5,
+      "lane": "sync",
+      "name": "Sent",
+      "detail": ""
+    },
+    {
+      "ms": 1070.7,
+      "lane": "server",
+      "name": "request",
+      "detail": "offset=1_0 live"
+    },
+    {
+      "ms": 1070.7,
+      "lane": "server",
+      "name": "200",
+      "detail": "body cut at 40 bytes"
+    },
+    {
+      "ms": 1075.3,
+      "lane": "sync",
+      "name": "Stopped",
+      "detail": ""
+    },
+    {
+      "ms": 1076.1,
+      "lane": "rows",
+      "name": "2",
+      "detail": "while stopped"
+    },
+    {
+      "ms": 1679.2,
+      "lane": "app",
+      "name": "reconnect",
+      "detail": ""
+    },
+    {
+      "ms": 1682.4,
+      "lane": "sync",
+      "name": "Sent",
+      "detail": ""
+    },
+    {
+      "ms": 1683.9,
+      "lane": "server",
+      "name": "request",
+      "detail": "offset=1_0"
+    },
+    {
+      "ms": 1683.9,
+      "lane": "server",
+      "name": "200",
+      "detail": "1 insert"
+    },
+    {
+      "ms": 1685.9,
+      "lane": "sync",
+      "name": "Succeeded",
+      "detail": ""
+    },
+    {
+      "ms": 1686.7,
+      "lane": "sync",
+      "name": "Sent",
+      "detail": ""
+    },
+    {
+      "ms": 1688.8,
+      "lane": "rows",
+      "name": "3",
+      "detail": "after reconnect"
+    }
+  ],
+  "spans": [
+    {
+      "electric.collection": "todos",
+      "electric.shape.live": false,
+      "electric.shape.request_offset": "-1",
+      "http.response.status_code": 200,
+      "electric.shape.handle": "stub-1",
+      "electric.shape.offset": "1_0",
+      "electric.shape.bytes": 285,
+      "electric.shape.complete": true,
+      "electric.shape.rows": 2
+    },
+    {
+      "electric.collection": "todos",
+      "electric.shape.live": false,
+      "electric.shape.request_offset": "1_0"
+    },
+    {
+      "electric.collection": "todos",
+      "electric.shape.live": true,
+      "electric.shape.request_offset": "1_0",
+      "http.response.status_code": 503
+    },
+    {
+      "electric.collection": "todos",
+      "electric.shape.live": true,
+      "electric.shape.request_offset": "1_0",
+      "http.response.status_code": 200,
+      "electric.shape.handle": "stub-1",
+      "electric.shape.offset": "2_0",
+      "electric.shape.bytes": 40,
+      "electric.shape.complete": false
+    },
+    {
+      "electric.collection": "todos",
+      "electric.shape.live": false,
+      "electric.shape.request_offset": "1_0",
+      "http.response.status_code": 200,
+      "electric.shape.handle": "stub-1",
+      "electric.shape.offset": "2_0",
+      "electric.shape.bytes": 163,
+      "electric.shape.complete": true,
+      "electric.shape.rows": 1
+    },
+    {
+      "electric.collection": "todos",
+      "electric.shape.live": false,
+      "electric.shape.request_offset": "2_0"
+    }
+  ],
+  "bare": {
+    "client": "@electric-sql/client 1.5.28",
+    "waitedMs": 5000,
+    "nextOffset": "offset=2_0 live",
+    "rows": [
+      "Ship it",
+      "Write the docs"
+    ],
+    "log": [
+      {
+        "name": "request",
+        "detail": "offset=-1"
+      },
+      {
+        "name": "200",
+        "detail": "2 inserts"
+      },
+      {
+        "name": "request",
+        "detail": "offset=1_0 live"
+      },
+      {
+        "name": "503",
+        "detail": "retry-after: 1"
+      },
+      {
+        "name": "request",
+        "detail": "offset=1_0 live"
+      },
+      {
+        "name": "200",
+        "detail": "body cut at 40 bytes"
+      },
+      {
+        "name": "request",
+        "detail": "offset=2_0 live"
+      }
+    ]
+  }
+}

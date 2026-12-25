@@ -1,0 +1,71 @@
+WEBVTT
+
+1
+00:00:00.300 --> 00:00:06.800
+Something between the server and a device cuts a sync
+response short. What happens to the rows that were in it?
+
+2
+00:00:07.200 --> 00:00:11.600
+In effect-electric, a response passes through a few named parts on its way to the rows.
+
+3
+00:00:11.800 --> 00:00:16.800
+The important one is attempt. It sits between the network and Electric's own client.
+
+4
+00:00:17.200 --> 00:00:21.800
+We failed one request twice. The first time, the server answered 503.
+
+5
+00:00:22.000 --> 00:00:26.800
+The policy waits, never less than the server's retry-after, up to a minute, then asks again.
+
+6
+00:00:27.200 --> 00:00:32.200
+The second answer looks fine: status 200. But
+the body ends early, as if a proxy had closed it.
+
+7
+00:00:32.400 --> 00:00:37.300
+Electric's client moves its offset before reading the body, so it can skip these rows.
+
+8
+00:00:37.700 --> 00:00:42.900
+So attempt reads the whole body first, and rowsIn checks that it is a complete batch.
+
+9
+00:00:43.100 --> 00:00:47.800
+This one is not. It becomes Unreadable, and the new offset is never taken.
+
+10
+00:00:48.200 --> 00:00:52.400
+The shape stops and says so. Rows already on the device stay readable.
+
+11
+00:00:52.600 --> 00:00:57.800
+When the app calls reconnect, a new session asks again from the last stored batch.
+
+12
+00:00:58.200 --> 00:01:03.800
+Here is that run on a clock: a 503, a wait of about a second, then the cut response.
+
+13
+00:01:04.000 --> 00:01:09.800
+The app reconnects, the same batch comes back whole, and the third row lands.
+
+14
+00:01:10.200 --> 00:01:15.000
+Electric's client alone, given the same failures, asks from 2_0 and misses the third row.
+
+15
+00:01:15.200 --> 00:01:20.300
+With the guard, the next request starts at 1_0 and all three rows arrive.
+
+16
+00:01:20.700 --> 00:01:25.100
+The server here was a stand-in, so this shows the client's side only.
+
+17
+00:01:25.300 --> 00:01:29.300
+The trace script is in this bundle. Run it to repeat the test.
