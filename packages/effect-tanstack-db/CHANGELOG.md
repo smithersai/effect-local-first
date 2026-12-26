@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- The outbox calls a mutation only after it claims the write. Withdrawn
+  writes, writes sent by another leader and sealed writes now skip the
+  callback. A synchronous throw is logged as a defect and rolls back the
+  write. For a transient failure, return an Effect that fails with
+  `Outbox.Retry`.
 - Interrupting `Outbox.transact` as its rows show no longer strands them. A
   caller stopped then, such as a form that closes on seeing its row, left rows
   showing that were never stored, sent or rolled back, and writing them again

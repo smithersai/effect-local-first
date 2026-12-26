@@ -1001,10 +1001,12 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
         const stored = Effect.promise(() =>
           options.storage.get(`${KEY_PREFIX}${id}`).then((value) => value !== null, () => true)
         )
-        const sending: Effect.Effect<void, Refused | Retry, R> = mutation({
-          rows: params.transaction.mutations.map((change) => change.modified),
-          idempotencyKey: params.idempotencyKey
-        }).pipe(
+        const sending: Effect.Effect<void, Refused | Retry, R> = Effect.suspend(() =>
+          mutation({
+            rows: params.transaction.mutations.map((change) => change.modified),
+            idempotencyKey: params.idempotencyKey
+          })
+        ).pipe(
           Effect.tap(() =>
             Effect.gen(function*() {
               yield* outcome("sent")
