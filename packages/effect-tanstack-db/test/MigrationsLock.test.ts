@@ -203,3 +203,61 @@ describe("persisted snapshots", () => {
     expect(Migrations.check(changed, legacy)).toEqual(Migrations.check(changed, stored))
   })
 })
+
+describe("retired schema history", () => {
+  const drafts = registry({ drafts: local(2) })
+  const retirement = Migrations.retired({ id: "drafts", kind: "local", version: 2 })
+  const initial = recorded(drafts)
+  const marked = recorded(registry({ retired: [retirement] }), initial)
+  const afterRemoval = () => recorded(registry({}), marked)
+
+  test("preserves every version after retirement disappears from two successive builds", () => {
+    const saved = Migrations.snapshot(afterRemoval())
+    const next = Migrations.lock(registry({ messages: messages(1) }), saved)
+    expect(next.refused).toEqual([])
+    expect(next.lock.stores["drafts"]).toEqual({ ...initial.stores["drafts"], retired: true })
+    expect(next.lock.stores["messages"]).toEqual({ kind: "synced", versions: { 1: Migrations.fingerprint(V1) } })
+  })
+
+  test("still detects a schema edited during absence", () => {
+    expect(Migrations.check(registry({ drafts: local(2, V2Changed) }), afterRemoval())).toEqual([
+      { store: "drafts", problem: "changed_without_version", version: 2 }
+    ])
+  })
+
+  test("an older declaration cannot reclaim a retired id after a gap", () => {
+    expect(Migrations.lock(registry({ drafts: local(1) }), afterRemoval()).refused).toEqual([
+      { store: "drafts", problem: "version_went_back", version: 1 }
+    ])
+  })
+
+  test("reactivation clears the marker and requires a fresh retirement before another removal", () => {
+    const live = recorded(drafts, afterRemoval())
+    expect(live.stores).toEqual(initial.stores)
+    expect(Migrations.check(registry({}), live)).toEqual([{ store: "drafts", problem: "removed" }])
+    expect(marked.stores["drafts"]?.retired).toBe(true)
+  })
+
+  test("retirement before the first snapshot still reserves the original kind", () => {
+    const unknown = recorded(registry({ retired: [retirement] }))
+    const forgotten = recorded(registry({}), unknown)
+    const synced = Migrations.synced({ id: "drafts", version: 2, schema: V2 })
+    expect(Migrations.lock(Migrations.registry({ stores: [synced] }), forgotten).refused).toEqual([
+      { store: "drafts", problem: "kind_changed" }
+    ])
+  })
+})
+
+describe("unstamped write declarations", () => {
+  const declare = (version: number) =>
+    Migrations.registry({
+      stores: [],
+      outbox: { payloads: [asking(2)], mutations: ["save"], unstamped: { asking: version } }
+    })
+  test.each([1.5, Number.NaN, Number.POSITIVE_INFINITY])("rejects invalid version %s at registration", (version) => {
+    expect(() => declare(version)).toThrow(Migrations.InvalidDeclaration)
+  })
+  test.each([1, 2])("accepts declared integer version %s", (version) => {
+    expect(declare(version).outbox.unstamped).toEqual({ asking: version })
+  })
+})

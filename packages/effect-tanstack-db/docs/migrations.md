@@ -93,6 +93,9 @@ The leader runs `prepare` as the durable flow `device/prepare`, once per
 
 ## The outbox
 
+Each version in `unstamped` must be a whole number from 1 through the
+declared payload version. The registry rejects other values before replay.
+
 ```ts
 Outbox.layer({
   ...host.outbox,
@@ -141,9 +144,12 @@ Schema document, with keys and required fields in order. `check` reports:
 | `unrecorded`              | A version the lock doesn't have yet                                                                   |
 
 `lock` records new versions beside the old ones and never rewrites a
-fingerprint; with any problem other than `unrecorded`, it returns them as
-`refused`. A check JSON Schema can't state, such as a custom filter, doesn't
-change a fingerprint.
+fingerprint. The lock retains the history of a retired store even after
+the registry stops listing it. If that store returns, the same version
+and kind checks apply. Recording the active store clears its retirement
+marker. Any problem other than `unrecorded` appears in `refused`.
+Checks outside JSON Schema, such as a custom filter, do not change the
+fingerprint.
 
 ## Observability
 

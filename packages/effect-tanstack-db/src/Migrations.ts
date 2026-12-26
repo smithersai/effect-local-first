@@ -394,7 +394,7 @@ export const registry = (options: {
   }
   for (const [key, version] of Object.entries(outbox.unstamped ?? {})) {
     const declared = outbox.payloads.find((candidate) => candidate.key === key)
-    if (declared === undefined || version < 1 || version > declared.schemaVersion) {
+    if (declared === undefined || !Number.isInteger(version) || version < 1 || version > declared.schemaVersion) {
       throw new InvalidDeclaration({ store: key, message: `no payload version ${version} for unstamped writes` })
     }
   }
@@ -1356,6 +1356,8 @@ export const lock = (
   const recorded: Snapshot = previous ?? { stores: {}, payloads: {}, mutations: [] }
   const refused = check(registry, previous).filter((problem) => problem.problem !== "unrecorded")
   const declared = entries(registry)
+  // A later build can omit a retirement declaration. Keep its history until a live declaration takes its place.
+  const priorRetirements = Object.fromEntries(Object.entries(recorded.stores).filter(([, entry]) => entry.retired))
   const retiredStores = Object.fromEntries(
     registry.retired.map((store) => [store.id, {
       ...(recorded.stores[store.id] ?? { kind: store.kind, versions: {} }),
@@ -1366,7 +1368,7 @@ export const lock = (
     refused,
     lock: {
       epoch: registry.epoch,
-      stores: { ...recordVersions(declared.stores, recorded.stores), ...retiredStores },
+      stores: { ...priorRetirements, ...recordVersions(declared.stores, recorded.stores), ...retiredStores },
       payloads: recordVersions(declared.payloads, recorded.payloads),
       mutations: [...new Set(registry.outbox.mutations)]
     }
