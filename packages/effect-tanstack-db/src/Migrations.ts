@@ -658,8 +658,16 @@ const forward = (store: Local<any, any>, from: number, row: StoredRow): Forward 
   }
   const checked = Schema.decodeUnknownExit(store.schema)(current)
   if (Exit.isFailure(checked)) return kept("invalid")
-  if (encodeKey(store.getKey(checked.value)) !== row.key) return kept("key")
-  return { _tag: "Row", value: encodeStored(checked.value) }
+  try {
+    if (encodeKey(store.getKey(checked.value)) !== row.key) return kept("key")
+  } catch {
+    return kept("defect")
+  }
+  try {
+    return { _tag: "Row", value: encodeStored(checked.value) }
+  } catch {
+    return kept("invalid")
+  }
 }
 
 /** Runs `body` in one transaction on `sql`, rolling back on failure or interruption. */
@@ -1001,12 +1009,16 @@ export const outbox = (registry: Registry): OutboxUpgrade => {
         if (typeof upgraded === "string") return parked(upgraded)
         original = upgraded.row
       }
-      const changes = mutation.type === "update" && isRow(original)
-        ? changesOf(original, modified.row as Record<string, unknown>)
-        : mutation.type === "delete"
-        ? mutation.changes
-        : modified.row
-      mutations.push({ ...mutation, modified: modified.row, original, changes })
+      try {
+        const changes = mutation.type === "update" && isRow(original)
+          ? changesOf(original, modified.row as Record<string, unknown>)
+          : mutation.type === "delete"
+          ? mutation.changes
+          : modified.row
+        mutations.push({ ...mutation, modified: modified.row, original, changes })
+      } catch {
+        return parked("invalid")
+      }
     }
     if (!changed) return { _tag: "Current" }
     const stamped = Object.fromEntries(

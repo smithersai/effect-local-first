@@ -47,9 +47,14 @@ const scoped = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
 type Storage = Outbox.Options<never>["storage"]
 
 /** The old build: no upgrade, version 1's rows, and a server that never answers, so its write stays stored. */
-const oldBuild = (storage: Storage, rows: ReadonlyArray<typeof Note.Type>) =>
+const oldBuild = (storage: Storage, rows: ReadonlyArray<typeof Note.Type>, beforeUpdate?: typeof Note.Type) =>
   scoped(Effect.gen(function*() {
-    const notes = yield* Collection.local({ id: id("notes"), schema: Note, getKey: (row) => row.id })
+    const notes = yield* Collection.local({
+      id: id("notes"),
+      schema: Note,
+      getKey: (row) => row.id,
+      initialData: beforeUpdate === undefined ? [] : [beforeUpdate]
+    })
     const outbox = Context.get(
       yield* Layer.build(Outbox.layer({
         start: startOfflineExecutor,
@@ -61,6 +66,17 @@ const oldBuild = (storage: Storage, rows: ReadonlyArray<typeof Note.Type>) =>
       })),
       Outbox.Outbox
     )
+    if (beforeUpdate !== undefined) {
+      yield* notes.restored
+      const write = yield* outbox.transact(
+        "save",
+        { idempotencyKey: beforeUpdate.id },
+        Effect.asVoid(notes.update(beforeUpdate.id, (row) => {
+          row.text = "updated"
+        }))
+      )
+      yield* write.admitted
+    }
     for (const row of rows) {
       const write = yield* outbox.transact("save", { idempotencyKey: row.id }, Effect.asVoid(notes.insert(row)))
       yield* write.admitted
@@ -75,7 +91,8 @@ const nextBuildProgram = <A>(
     readonly notes: Collection.Collection<NoteV2, string>
     readonly sent: Array<{ readonly rows: ReadonlyArray<unknown>; readonly idempotencyKey: string }>
   }) => Effect.Effect<A, unknown, Scope.Scope>,
-  parked?: Outbox.Options<never>["parked"]
+  parked?: Outbox.Options<never>["parked"],
+  upgradeWrites = upgrade
 ) =>
   Effect.scoped(Effect.gen(function*() {
     const sent: Array<{ readonly rows: ReadonlyArray<unknown>; readonly idempotencyKey: string }> = []
@@ -90,7 +107,7 @@ const nextBuildProgram = <A>(
         mutations: {
           save: (params) => Effect.sync(() => void sent.push(params))
         },
-        upgrade,
+        upgrade: upgradeWrites,
         ...(parked === undefined ? {} : { parked })
       })),
       Outbox.Outbox
@@ -184,6 +201,73 @@ describe("a write an older build stored", () => {
       }))
     expect(after).toEqual({ sent: [], parked: [] })
     expect([...storage.entries.keys()].filter((key) => key !== "outbox:admission-counter")).toEqual([])
+  })
+
+  test("an unencodable migrated update survives a failed park and parks on restart while its neighbor sends", async () => {
+    const storage = memoryStorage()
+    const before = note("bad", 1)
+    const neighbor = note("good", 2)
+    await oldBuild(storage, [neighbor], before)
+    const [txKey, raw] = [...storage.entries].find(([key, value]) =>
+      key.startsWith("tx:") && JSON.parse(value).idempotencyKey === before.id
+    )!
+    const updated = { ...before, text: "updated" }
+    expect(JSON.parse(raw).mutations[0]).toMatchObject({ type: "update", original: before, modified: updated })
+
+    const WithData = Schema.Struct({ ...NoteV2.fields, data: Schema.optionalKey(Schema.Unknown) })
+    const upgradeWrites = Migrations.outbox(Migrations.registry({
+      stores: [],
+      outbox: {
+        payloads: [Migrations.payload({
+          key: "notes",
+          versions: [Note, WithData],
+          migrations: [Migrations.step(Note, WithData, (row) => ({
+            ...row,
+            tags: [],
+            ...(row.text === "updated" ? { data: { values: [1n] } } : {})
+          }))]
+        })],
+        mutations: ["save"],
+        unstamped: { notes: 1 }
+      }
+    }))
+    const failing = {
+      ...storage,
+      set: (key: string, value: string) =>
+        key.startsWith("parked:") ? Promise.reject(new Error("quota")) : storage.set(key, value)
+    }
+    const first = await nextBuild(
+      failing,
+      ({ outbox, sent }) =>
+        Effect.gen(function*() {
+          yield* Effect.promise(() =>
+            until(() => {
+              expect(sent).toHaveLength(1)
+              expect([...storage.entries.keys()].filter((key) => key.startsWith("tx:"))).toEqual([txKey])
+            })
+          )
+          return { sent, parked: yield* outbox.parked }
+        }),
+      undefined,
+      upgradeWrites
+    )
+    expect(first).toEqual({
+      sent: [{ rows: [{ ...neighbor, tags: [] }], idempotencyKey: neighbor.id }],
+      parked: []
+    })
+    expect(storage.entries.get(txKey)).toBe(raw)
+
+    const inspect = ({ outbox, sent }: { readonly outbox: Outbox.Service; readonly sent: ReadonlyArray<unknown> }) =>
+      Effect.map(outbox.parked, (parked) => ({ sent, parked }))
+    const writeId = txKey.slice("tx:".length)
+    const expected = {
+      sent: [],
+      parked: [{ id: writeId, name: "save", reason: "invalid", rows: [updated] }]
+    }
+    expect(await nextBuild(storage, inspect, undefined, upgradeWrites)).toEqual(expected)
+    expect(storage.entries.has(txKey)).toBe(false)
+    expect(JSON.parse(storage.entries.get(`parked:${writeId}`)!).write).toBe(raw)
+    expect(await nextBuild(storage, inspect, undefined, upgradeWrites)).toEqual(expected)
   })
 
   test("parked goes to its feature as the outbox starts: one it takes leaves the outbox, one it leaves stays", async () => {

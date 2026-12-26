@@ -467,6 +467,122 @@ describe("apply", () => {
     expect(await readLocal(path, store)).toEqual([])
   })
 
+  describe("migrated rows that cannot be written", () => {
+    const Dated = Schema.Struct({ ...NoteV2.fields, at: Schema.Unknown })
+    const step = Migrations.step(NoteV1, Dated, (row) => ({
+      ...row,
+      tags: [],
+      at: new Date(row.id === "bad-value" || row.id === "changed-key" ? Number.NaN : 0)
+    }))
+    const original = [v1("bad-key", 1), v1("bad-value", 2), v1("changed-key", 3), v1("good", 4)]
+    const migrated = { ...v1("good", 4), tags: [], at: new Date(0) }
+    const storeAtTwo = (collection: string, discard = false) =>
+      Migrations.local({
+        id: collection,
+        versions: [NoteV1, Dated],
+        migrations: [step],
+        getKey: (row) => {
+          if (row.id === "bad-key") throw new Error("missing key")
+          return row.id === "changed-key" ? "different" : row.id
+        },
+        discard
+      })
+    const storedRows = async (database: ReturnType<typeof sqlite>, collection: string) => {
+      const [table] = await database.execute<{ table_name: string }>(
+        "SELECT table_name FROM collection_registry WHERE collection_id = ?",
+        [collection]
+      )
+      return database.execute<{ key: string; value: string; row_version: number }>(
+        `SELECT key, value, row_version FROM "${table!.table_name}" ORDER BY key`
+      )
+    }
+
+    test.each(
+      [
+        ["retains", false],
+        ["discards", true]
+      ] as const
+    )("%s bad rows and reopens with the successful neighbor", async (_, discard) => {
+      const path = databaseFile()
+      const collection = id("notes")
+      await writeLocal(path, notesAt(collection, 1), original)
+      const store = storeAtTwo(collection, discard)
+      const registry = Migrations.registry({ stores: [store] })
+      const database = sqlite(path)
+      try {
+        const before = await storedRows(database, collection)
+        const report = await applyOn(path, registry)
+        expect(report.collections[0]).toMatchObject({
+          outcome: "migrated",
+          from: 1,
+          to: 2,
+          migrated: 1,
+          kept: discard ? 0 : 3,
+          dropped: discard ? 3 : 0
+        })
+        expect(await readLocal(path, store)).toEqual([migrated])
+        expect((await applyOn(path, registry)).collections[0]).toMatchObject({ outcome: "current" })
+        const retained = await database.execute(
+          "SELECT collection_id, key, version, value, reason FROM device_kept ORDER BY key"
+        )
+        expect(retained).toEqual(
+          discard ? [] : [
+            { collection_id: collection, key: "s:bad-key", version: 1, value: before[0]!.value, reason: "defect" },
+            { collection_id: collection, key: "s:bad-value", version: 1, value: before[1]!.value, reason: "invalid" },
+            { collection_id: collection, key: "s:changed-key", version: 1, value: before[2]!.value, reason: "key" }
+          ]
+        )
+      } finally {
+        database.close()
+      }
+    })
+
+    test("a failed commit rolls back retained rows and their neighbor before a retry", async () => {
+      const path = databaseFile()
+      const collection = id("notes")
+      await writeLocal(path, notesAt(collection, 1), original)
+      const store = storeAtTwo(collection)
+      const registry = Migrations.registry({ stores: [store] })
+      const database = sqlite(path)
+      try {
+        const before = await storedRows(database, collection)
+        const schemaVersion = () =>
+          database.execute("SELECT schema_version FROM collection_registry WHERE collection_id = ?", [collection])
+        const kept = () => database.execute("SELECT reason FROM device_kept ORDER BY key")
+        const sql = Migrations.promiseSql(database)
+        const cause = new Error("commit failed")
+        const failing: Migrations.Sql = {
+          execute: (statement, params) =>
+            statement === "COMMIT"
+              ? Effect.gen(function*() {
+                expect(yield* Effect.promise(kept)).toEqual([
+                  { reason: "defect" },
+                  { reason: "invalid" },
+                  { reason: "key" }
+                ])
+                expect(yield* Effect.promise(schemaVersion)).toEqual([{ schema_version: 2 }])
+                return yield* Effect.fail(cause)
+              })
+              : sql.execute(statement, params)
+        }
+        const exit = await Effect.runPromiseExit(Migrations.apply(registry, failing).pipe(Effect.provide(ownMetrics())))
+        expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toMatchObject({
+          _tag: "MigrationFailed",
+          collection,
+          cause
+        })
+        expect(await schemaVersion()).toEqual([{ schema_version: 1 }])
+        expect(await kept()).toEqual([])
+        expect(await storedRows(database, collection)).toEqual(before)
+      } finally {
+        database.close()
+      }
+      expect((await applyOn(path, registry)).collections[0]).toMatchObject({ migrated: 1, kept: 3 })
+      expect(await readLocal(path, store)).toEqual([migrated])
+      expect((await keptRows(path)).map(({ reason }) => reason)).toEqual(["defect", "invalid", "key"])
+    })
+  })
+
   test("a store that discards deletes and counts the rows that don't migrate instead of keeping them", async () => {
     const path = databaseFile()
     const collection = id("cache")

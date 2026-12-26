@@ -109,6 +109,46 @@ describe("a stored write", () => {
     })
   })
 
+  test.each(
+    [
+      ["original row", 1n, null],
+      ["nested modified value", null, { values: [1n] }],
+      ["identical values in both rows", 1n, 1n]
+    ] as const
+  )("parks the entire write for a bigint in the migrated update's %s", (_, before, after) => {
+    const WithData = Schema.Struct({ ...AskV2.fields, data: Schema.Unknown })
+    const withData = Migrations.outbox(Migrations.registry({
+      stores: [],
+      outbox: {
+        payloads: [Migrations.payload({
+          key: "asking",
+          versions: [AskV2, WithData],
+          migrations: [
+            Migrations.step(AskV2, WithData, (row) => ({
+              ...row,
+              data: row.text === "before" ? before : row.text === "after" ? after : null
+            }))
+          ]
+        })],
+        mutations: ["ask"]
+      }
+    }))
+    const write = stored({
+      mutations: [
+        insert({ id: "neighbor", text: "valid" }),
+        {
+          type: "update",
+          collectionId: "asking",
+          original: { id: "q1", text: "before" },
+          modified: { id: "q1", text: "after" },
+          changes: { text: "after" }
+        }
+      ],
+      versions: { asking: 1 }
+    })
+    expect(withData.write(write)).toEqual({ _tag: "Parked", reason: "invalid" })
+  })
+
   test("a delete keeps its changes as stored", () => {
     const write = parse(upgrade.write(stored({
       mutations: [{
