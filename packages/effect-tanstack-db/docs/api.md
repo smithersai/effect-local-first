@@ -268,7 +268,9 @@ finish). Each batch is applied in one sync transaction (`snapshot: true`
 replaces every row); the first batch marks the collection ready. Optimistic
 writes submit through `source.submit` and settle once the collection has
 committed a batch whose `through` cursor is at least the cursor `submit`
-returned. A source stream that dies before its first batch fails `preload` with
+returned. A submission that interrupts itself rolls back that write and
+reports the interruption through `persisted`. Later writes can still settle.
+A source stream that dies before its first batch fails `preload` with
 `Collection.LoadFailed`.
 
 ### `JournalCollection.Journal<A, K>`

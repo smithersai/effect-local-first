@@ -216,7 +216,11 @@ export const make = <A extends object, K extends Key>(options: {
       on.submits.add(submit)
       const answer = await run(Fiber.await(submit))
       on.submits.delete(submit)
-      if (Exit.isFailure(answer)) throw Cause.hasInterruptsOnly(answer.cause) ? on.stopped : Cause.squash(answer.cause)
+      if (Exit.isFailure(answer)) {
+        // A submit can interrupt itself while the projection is still running.
+        if (on.stopped !== undefined && Cause.hasInterruptsOnly(answer.cause)) throw on.stopped
+        throw Cause.squash(answer.cause)
+      }
       await reached(on, answer.value)
     }
 

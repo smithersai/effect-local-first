@@ -352,6 +352,37 @@ describe("JournalCollection", () => {
         source: { batches, submit }
       })
 
+    test.each(["insert", "update", "delete"] as const)(
+      "a self-interrupted %s reports interruption, rolls back and allows another write",
+      async (operation) => {
+        const local = projection([note("a", 1)])
+        let first = true
+        const submit: JournalCollection.Source<Note, string>["submit"] = (mutations) => {
+          if (!first) return accepting(local)(mutations)
+          first = false
+          return Effect.interrupt
+        }
+        await run(Effect.gen(function*() {
+          const collection = yield* journal(local.batches, submit)
+          yield* collection.preload
+          const write = yield* (operation === "insert"
+            ? collection.insert(note("b", 2))
+            : operation === "update"
+            ? collection.update("a", (draft) => void (draft.text = "edited"))
+            : collection.delete("a"))
+          const settled = yield* Effect.exit(write.persisted).pipe(Effect.timeout(2_000))
+          expect(stoppedReason(settled)).toMatch(/interrupt/i)
+          expect(texts(yield* collection.toArray)).toEqual(["a:a"])
+          expect(yield* collection.pendingWrites(operation === "insert" ? "b" : "a")).toEqual([])
+          expect(local.through()).toBe(0)
+
+          yield* (yield* collection.insert(note("b", 2))).persisted
+          expect(texts(yield* collection.toArray)).toEqual(["a:a", "b:b"])
+          expect(local.through()).toBe(1)
+        }))
+      }
+    )
+
     test("H1: closing the scope interrupts an in-flight submit and rolls its write back", async () => {
       const result = await Effect.runPromise(Effect.gen(function*() {
         const started = yield* Deferred.make<void>()
