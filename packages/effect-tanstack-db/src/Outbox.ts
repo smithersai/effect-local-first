@@ -310,10 +310,11 @@ export interface Service {
   /**
    * Takes back a write not sent yet, as `withdraw` does, into a new durable home that `accept` writes, such as a
    * draft: before the write leaves the storage it is parked with reason `withdrawn`, which also keeps it from being
-   * sent. `accept` runs next and must succeed only once its own copy is durable; its success deletes the parked write.
-   * When `accept` fails or is interrupted, or the program stops first, the write stays parked, never sent, and
-   * `Options.parked` takes it as the outbox next starts. Fails with `accept`'s error, or `NotWithdrawn` as `withdraw`
-   * does, when no parked write was recorded and `accept` didn't run. `name` picks the mutation, as for `withdraw`.
+   * sent. `accept` runs next and must succeed only once its own copy is durable; its success deletes the parked write,
+   * as `discard` does, and an interruption from then on waits for that. When `accept` fails or is interrupted, or the
+   * program stops first, the write stays parked, never sent, and `Options.parked` takes it as the outbox next starts.
+   * Fails with `accept`'s error, or `NotWithdrawn` as `withdraw` does, when no parked write was recorded and `accept`
+   * didn't run. `name` picks the mutation, as for `withdraw`.
    */
   readonly handoff: <E, R>(
     idempotencyKey: string,
@@ -1424,11 +1425,15 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
         }),
         withdraw: (key, name) => Effect.asVoid(takeBack(key, name)),
         handoff: (key, accept, name) =>
-          Effect.gen(function*() {
-            const write = yield* takeBack(key, name, true)
-            yield* accept
-            yield* discard(write.id)
-          }),
+          Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function*() {
+              const write = yield* restore(takeBack(key, name, true))
+              // Interrupted here, the write stays parked. Once `accept` succeeds its own copy is durable and the parked
+              // one is a duplicate, which the next start would offer again: an interruption then waits for `discard`.
+              yield* restore(accept)
+              yield* discard(write.id)
+            })
+          ),
         parked: Effect.map(
           storedParked,
           (writes) => writes.filter(({ stamp }) => owns(options.principal, stamp)).map(({ write }) => write)

@@ -27,7 +27,7 @@ The manual [release workflow](.github/workflows/release.yml) verifies the source
 | Gate | What it checks | Verified result |
 | --- | --- | --- |
 | Lean | Journal waiters, Electric fence ordering, migration indices and log-message independence | 10 audited theorems in 4 model modules |
-| Z3 | Journal wakeups, Electric response certification and eviction, collection resolution, forward migration and error labels | 6 satisfiable premise sets, 6 unsatisfiable counterexample queries, 16 source pins |
+| Z3 | Journal wakeups, Electric response certification and eviction, collection resolution, forward migration, archive multiplicity and error labels | 7 satisfiable premise sets, 7 unsatisfiable counterexample queries, 21 source pins |
 | Differential and concurrency fuzzing | Lean and TypeScript fence observations, plus two transaction sources interleaved with hydration | 8,921 differential traces and 4,096 transaction schedules |
 | Safety audit | Complete file inventory for package source and dependency patches | 30 entries, zero digest drift |
 | Batch benchmark | Valid batch count and rejection of a malformed final message | 40 fresh processes per mode, all returned the expected results |

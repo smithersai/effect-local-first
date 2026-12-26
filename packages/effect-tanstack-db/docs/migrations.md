@@ -66,13 +66,23 @@ collection:
 | any                           | retired      | sets a local store's rows aside (`retired`)                                                                                                                                                                                          |
 | any                           | not declared | nothing (`skipped`): a newer build's                                                                                                                                                                                                 |
 
-A row set aside goes to the `device_kept` table with its collection, key,
-version, stored value and why: `decode`, `invalid`, `key`, `defect`,
-`unreadable`, `newer`, `unknown`, `retired`, or a migration's own reason.
-Each local collection's transaction first reads its version again, so running
-`apply` twice, or from two programs, does nothing more, and a crash leaves the
-collection as it was. In a browser, `@smthrs/platform-browser`'s leader runs it
-before any tab reads the database:
+Each time a row is set aside, `apply` appends an entry to `device_kept` with
+its collection, key, version, stored value, timestamp (`kept_at`), and reason.
+Reasons include `decode`, `invalid`, `key`, `defect`, `unreadable`, `newer`,
+`unknown`, `retired`, and a migration's own reason. A later reset or retirement
+can archive the same key and version again, even at the same timestamp.
+
+On an existing database, `apply` upgrades the archive from its old primary
+key on `(collection_id, key, version)` in a single SQLite transaction. The
+upgrade copies every stored entry as-is, and older builds can still insert
+using the same six columns. Later runs reuse the upgraded table without
+rewriting its schema.
+
+Each collection's archive inserts and row removals commit together. Local
+migrations re-read the stored version inside the transaction, and repeating
+a retirement finds an empty collection until a build writes new rows. In a
+browser, `@smthrs/platform-browser`'s leader runs `apply` before any tab reads
+the database.
 
 ```ts
 BrowserRuntime.run({ name, sqlite, flows, registerFlows, prepare: Migrations.prepare(registry) })

@@ -9,6 +9,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 REQUIRED = {
+    "archive": {"schema", "append", "upgrade", "reset", "retire"},
     "journal": {"wait", "advance", "commit"},
     "electric": {"certify", "deliver", "install"},
     "eviction": {"wipe", "accept", "takeover", "read"},

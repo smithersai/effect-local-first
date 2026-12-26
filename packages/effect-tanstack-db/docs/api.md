@@ -738,12 +738,19 @@ another tab in the moment of the withdraw is not covered by it.
 durable home, such as the draft a person edits it in. Before the write leaves
 the storage, the outbox parks a copy with reason `withdrawn`; a write parked so
 is never sent, even when deleting it failed or the program stopped. `accept`
-runs next, and must succeed only once its own copy is durable. Its success
-deletes the parked copy. When `accept` fails or is interrupted, `handoff` fails
+runs next, and must succeed only once its own copy is durable. Once it succeeds,
+the outbox deletes the parked copy. If the caller interrupts the handoff
+during cleanup, the interruption waits for the deletion attempt to finish. When `accept` fails or is interrupted, `handoff` fails
 with its error and the write stays parked: `Options.parked` takes it as the
 outbox next starts, so the feature can save it again. When the outbox couldn't
 park the write, `handoff` fails with `NotWithdrawn` as `withdraw` does,
 `accept` doesn't run, and the write is sent as usual.
+
+As with `discard`, the outbox logs storage failures and leaves a write for its
+owner if the principal has changed when the parked record is checked. A
+storage failure alone does not fail `handoff`. If the copy remains parked
+after a failure, a change of principal or a crash, `Options.parked` can
+receive a write that `accept` already saved.
 
 ```ts
 yield * outbox.handoff(question.id, saveDraft(question.text))

@@ -649,6 +649,154 @@ describe("handoff", () => {
       expect(world.storage.entries.has(`tx:${write.id}`)).toBe(true)
     }))
   })
+
+  /**
+   * `storage` whose next `call` on a key under `prefix`, once `armed`, tells `reached` and waits for `answer`: the call
+   * goes through when it succeeds, and fails when it fails.
+   */
+  const paused = (storage: ReturnType<typeof memoryStorage>, call: "get" | "delete", prefix: string) => {
+    const gate = {
+      armed: false,
+      reached: Effect.runSync(Deferred.make<void>()),
+      answer: Effect.runSync(Deferred.make<void, Error>())
+    }
+    const pause = async (at: "get" | "delete", key: string) => {
+      if (!gate.armed || at !== call || !key.startsWith(prefix)) return
+      gate.armed = false
+      Effect.runSync(Deferred.succeed(gate.reached, undefined))
+      await Effect.runPromise(Deferred.await(gate.answer))
+    }
+    return {
+      gate,
+      storage: {
+        ...storage,
+        get: async (key: string) => {
+          await pause("get", key)
+          return storage.get(key)
+        },
+        delete: async (key: string) => {
+          await pause("delete", key)
+          return storage.delete(key)
+        }
+      }
+    }
+  }
+
+  /**
+   * Hands `a` to a recipient that succeeds, and interrupts the handoff once the storage call `gate` pauses is reached;
+   * `answer` then lets the call go on. `held`: the interruption waited for it.
+   */
+  const interruptAfterAccept = (
+    outbox: Outbox.Service,
+    gate: ReturnType<typeof paused>["gate"],
+    answer: Effect.Effect<unknown>
+  ) =>
+    Effect.gen(function*() {
+      // Armed by the recipient, so only a call made after it succeeded pauses.
+      const accept = Effect.sync(() => {
+        gate.armed = true
+      })
+      const handoff = yield* Effect.forkScoped(outbox.handoff("a", accept))
+      yield* Deferred.await(gate.reached)
+      handoff.interruptUnsafe()
+      // The storage call can resume this fiber within the handoff's own turn: end it, so the interrupt can land.
+      yield* Effect.yieldNow
+      const held = handoff.pollUnsafe() === undefined
+      yield* answer
+      return { held, interrupted: Exit.hasInterrupts(yield* Fiber.await(handoff)) }
+    })
+
+  /** The next program on the same storage: the rows it is offered as parked, those it shows, and what it leaves. */
+  const reopen = (world: Awaited<ReturnType<typeof setup>>, principal?: Outbox.Principal) =>
+    scoped(Effect.gen(function*() {
+      const recovered: Array<unknown> = []
+      const { notes, outbox } = yield* start({
+        ...world,
+        ...(principal === undefined ? {} : { principal }),
+        parked: {
+          save: (write) =>
+            Effect.sync(() => {
+              recovered.push(...write.rows)
+              return true
+            })
+        }
+      })
+      const shown = yield* notes.toArray
+      // Writes are sent in order, so once `b` settles, `a` was sent before it or never will be.
+      yield* (yield* save(outbox, notes, note("b", 2))).settled
+      return { recovered, shown, left: retainedKeys(world.storage) }
+    }))
+
+  test.each(
+    [
+      ["get", "parked:"],
+      ["delete", "tx:"],
+      ["delete", "parked:"]
+    ] as const
+  )(
+    "an interruption after the recipient succeeded waits for %s on %s before restart",
+    async (call, prefix) => {
+      const world = await setup(["ok", "ok"])
+      const { gate, storage } = paused(world.storage, call, prefix)
+      const seen = await scoped(Effect.gen(function*() {
+        const { outbox, notes } = yield* start({ ...world, storage, online: offline() })
+        yield* (yield* save(outbox, notes, note("a", 1))).admitted
+        return yield* interruptAfterAccept(outbox, gate, Deferred.succeed(gate.answer, undefined))
+      }))
+      const left = retainedKeys(world.storage)
+      expect(await reopen(world)).toEqual({ recovered: [], shown: [], left: [] })
+      expect(left).toEqual([])
+      expect(seen).toEqual({ held: true, interrupted: true })
+      expect(world.sent.map(({ idempotencyKey }) => idempotencyKey)).toEqual(["b"])
+    }
+  )
+
+  test.each(["tx:", "parked:"])(
+    "a failed delete of %s after the recipient succeeded is logged, and the next start is offered the write, never sent",
+    async (prefix) => {
+      const world = await setup(["ok", "ok"])
+      const { gate, storage } = paused(world.storage, "delete", prefix)
+      const { logs } = await withLogs(Effect.scoped(Effect.gen(function*() {
+        const { outbox, notes } = yield* start({ ...world, storage, online: offline() })
+        yield* (yield* save(outbox, notes, note("a", 1))).admitted
+        const refuse = Deferred.fail(gate.answer, new Error("disk unavailable"))
+        expect(yield* interruptAfterAccept(outbox, gate, refuse)).toEqual({ held: true, interrupted: true })
+        expect(yield* outbox.parked).toMatchObject([{ reason: "withdrawn", rows: [note("a", 1)] }])
+      })))
+      expect(logs).toContainEqual(expect.objectContaining({
+        message: ["outbox couldn't discard a parked write"],
+        level: "Warn",
+        annotations: { error: expect.stringMatching(/^\w+$/) }
+      }))
+      expect(await reopen(world)).toEqual({ recovered: [note("a", 1)], shown: [], left: [] })
+      expect(world.sent.map(({ idempotencyKey }) => idempotencyKey)).toEqual(["b"])
+    }
+  )
+
+  test("a principal change after the recipient succeeded leaves the parked copy for its owner's next start", async () => {
+    const world = await setup(["ok", "ok"])
+    const { gate, storage } = paused(world.storage, "get", "parked:")
+    let person = "ann"
+    const principal: Outbox.Principal = { now: () => person, ownsUnstamped: () => false }
+    const parked = await scoped(Effect.gen(function*() {
+      const { outbox, notes } = yield* start({ ...world, storage, principal, online: offline() })
+      const write = yield* save(outbox, notes, note("a", 1))
+      yield* write.admitted
+      // Ben signs in while the outbox reads the copy it is about to delete.
+      const switched = Effect.suspend(() => {
+        person = "ben"
+        return Deferred.succeed(gate.answer, undefined)
+      })
+      expect(yield* interruptAfterAccept(outbox, gate, switched)).toEqual({ held: true, interrupted: true })
+      expect(yield* outbox.parked).toEqual([])
+      return `parked:${write.id}`
+    }))
+    expect(retainedKeys(world.storage)).toEqual([parked])
+    expect(await reopen(world, principal)).toEqual({ recovered: [], shown: [], left: [parked] })
+    person = "ann"
+    expect(await reopen(world, principal)).toEqual({ recovered: [note("a", 1)], shown: [], left: [] })
+    expect(world.sent.map(({ idempotencyKey }) => idempotencyKey)).toEqual(["b", "b"])
+  })
 })
 
 describe("withdraw", () => {

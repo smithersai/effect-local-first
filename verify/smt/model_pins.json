@@ -106,5 +106,37 @@
       "end": "\n  return family\n}",
       "sha256": "816308ac859053fdeaca7ad17639c8cbac02da0d32c85e8148df50fef52825ff"
     }
+  },
+  "archive": {
+    "schema": {
+      "path": "packages/effect-tanstack-db/src/Migrations.ts",
+      "start": "const keptColumns =",
+      "end": "kept_at INTEGER NOT NULL`",
+      "sha256": "a754fe66e7667279e853b14293381f2645309122909b86b43a130c4faa7a7e22"
+    },
+    "append": {
+      "path": "packages/effect-tanstack-db/src/Migrations.ts",
+      "start": "const appendKept =",
+      "end": "\n  ])",
+      "sha256": "762998221dcbf0c7490578324c1994c79c5cffc2e52fa70fb9dd6e7c35a138b9"
+    },
+    "upgrade": {
+      "path": "packages/effect-tanstack-db/src/Migrations.ts",
+      "start": "const keptVersionPrimaryKey =",
+      "end": "\n    })\n  )\n",
+      "sha256": "0ec89f2ff39715aa50863871195a33881a7e66962f0e1223f82f8fbf161d59b2"
+    },
+    "reset": {
+      "path": "packages/effect-tanstack-db/src/Migrations.ts",
+      "start": "          yield* appendKept(sql, id, from,",
+      "end": "forward.reason, at)",
+      "sha256": "673fd4ded9c9679cecec71bb3d76eb1464b9259246c7afbc3bf8b24e96c4b94b"
+    },
+    "retire": {
+      "path": "packages/effect-tanstack-db/src/Migrations.ts",
+      "start": "        yield* appendKept(sql, id, stored.",
+      "end": "\"retired\", at)",
+      "sha256": "85cf52c1f05165a18e330d5a85ab1cd8289fd2ab502f94f8661986b7249781de"
+    }
   }
 }

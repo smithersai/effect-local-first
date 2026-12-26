@@ -607,13 +607,17 @@ export const applyMs = Metric.histogram("device_migrate_ms", {
 })
 
 /**
- * The table rows are set aside in: a row a migration couldn't bring forward,
- * with its collection, key, version and stored value, why, and when.
+ * The table rows are set aside in: one entry each time a row is kept, with
+ * its collection, key, version and stored value, why, and when.
  *
  * @category bringing forward
  * @since 0.3.0
  */
 export const KEPT_TABLE = "device_kept"
+
+const keptColumns = "collection_id, key, version, value, reason, kept_at"
+const keptSchema = `collection_id TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL,
+  value TEXT NOT NULL, reason TEXT NOT NULL, kept_at INTEGER NOT NULL`
 
 interface StoredCollection {
   readonly collection_id: string
@@ -625,6 +629,16 @@ interface StoredRow {
   readonly key: string
   readonly value: string
 }
+
+const appendKept = (sql: Sql, id: string, version: number, row: StoredRow, reason: string, at: number) =>
+  sql.execute(`INSERT INTO ${KEPT_TABLE} (${keptColumns}) VALUES (?, ?, ?, ?, ?, ?)`, [
+    id,
+    row.key,
+    version,
+    row.value,
+    reason,
+    at
+  ])
 
 const nothing = { migrated: 0, kept: 0, dropped: 0 }
 
@@ -694,6 +708,33 @@ const transaction = <A>(sql: Sql, collection: string, body: Effect.Effect<A, unk
     (_, exit) => Exit.isFailure(exit) ? Effect.ignore(sql.execute("ROLLBACK")) : Effect.void
   ).pipe(Effect.mapError((cause) => new MigrationFailed({ collection, cause })))
 
+// The legacy schema includes version in its primary key. SQLite's rowid lets
+// the new table keep every event with the same six columns older builds use.
+const keptVersionPrimaryKey = (sql: Sql) =>
+  sql.execute(`SELECT pk FROM pragma_table_info('${KEPT_TABLE}') WHERE name = 'version'`).pipe(
+    Effect.map((rows) => (rows as ReadonlyArray<{ readonly pk: number }>)[0]?.pk)
+  )
+
+const prepareKeptTable = (sql: Sql) =>
+  transaction(
+    sql,
+    "collection_registry",
+    Effect.gen(function*() {
+      // Check again under the writer lock so another build's setup wins safely.
+      const primaryKey = yield* keptVersionPrimaryKey(sql)
+      if (primaryKey === 0) return
+      if (primaryKey === undefined) {
+        yield* sql.execute(`CREATE TABLE ${KEPT_TABLE} (${keptSchema})`)
+        return
+      }
+      const replacement = `${KEPT_TABLE}_upgrade`
+      yield* sql.execute(`CREATE TABLE ${replacement} (${keptSchema})`)
+      yield* sql.execute(`INSERT INTO ${replacement} (${keptColumns}) SELECT ${keptColumns} FROM ${KEPT_TABLE}`)
+      yield* sql.execute(`DROP TABLE ${KEPT_TABLE}`)
+      yield* sql.execute(`ALTER TABLE ${replacement} RENAME TO ${KEPT_TABLE}`)
+    })
+  )
+
 /**
  * Brings a local collection forward in one transaction: migrates each row to
  * this build's version, sets aside each one that can't be, and records the
@@ -741,10 +782,7 @@ const bringLocal = (sql: Sql, store: Local<any, any>, stored: StoredCollection) 
         if (store.discard) dropped++
         else {
           keptRows++
-          yield* sql.execute(
-            `INSERT OR REPLACE INTO ${KEPT_TABLE} (collection_id, key, version, value, reason, kept_at) VALUES (?, ?, ?, ?, ?, ?)`,
-            [id, row.key, from, row.value, forward.reason, at]
-          )
+          yield* appendKept(sql, id, from, row, forward.reason, at)
         }
         yield* Metric.update(Metric.withAttributes(rowsKept, { store: store.id, reason: forward.reason }), 1)
         // The persistence notices a key leaving its expected set; remove it there first.
@@ -780,10 +818,7 @@ const retire = (sql: Sql, store: Retired, stored: StoredCollection) =>
       const rows = (yield* sql.execute(`SELECT key, value FROM ${table}`)) as ReadonlyArray<StoredRow>
       const at = yield* Clock.currentTimeMillis
       for (const row of rows) {
-        yield* sql.execute(
-          `INSERT OR REPLACE INTO ${KEPT_TABLE} (collection_id, key, version, value, reason, kept_at) VALUES (?, ?, ?, ?, ?, ?)`,
-          [id, row.key, stored.schema_version, row.value, "retired", at]
-        )
+        yield* appendKept(sql, id, stored.schema_version, row, "retired", at)
         yield* Metric.update(Metric.withAttributes(rowsKept, { store: store.id, reason: "retired" }), 1)
         yield* sql.execute("DELETE FROM collection_expected_keys WHERE collection_id = ? AND key = ?", [id, row.key])
         yield* sql.execute(`DELETE FROM ${table} WHERE key = ?`, [row.key])
@@ -849,9 +884,7 @@ export const apply = (registry: Registry, sql: Sql): Effect.Effect<Report, Migra
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'collection_registry'"
     ).pipe(Effect.mapError(fail))
     if (tables.length === 0) return { epoch: registry.epoch, collections: [] }
-    yield* sql.execute(
-      `CREATE TABLE IF NOT EXISTS ${KEPT_TABLE} (collection_id TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL, value TEXT NOT NULL, reason TEXT NOT NULL, kept_at INTEGER NOT NULL, PRIMARY KEY (collection_id, key, version))`
-    ).pipe(Effect.mapError(fail))
+    if ((yield* keptVersionPrimaryKey(sql).pipe(Effect.mapError(fail))) !== 0) yield* prepareKeptTable(sql)
     const stored = (yield* sql.execute(
       "SELECT collection_id, table_name, schema_version FROM collection_registry ORDER BY collection_id"
     ).pipe(Effect.mapError(fail))) as ReadonlyArray<StoredCollection>

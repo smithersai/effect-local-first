@@ -1,5 +1,5 @@
 import { createBrowserWASQLitePersistence } from "@tanstack/browser-db-sqlite-persistence"
-import { Arbitrary, Cause, Deferred, Effect, Exit, Fiber, Layer, Metric, Option, Schema, Scope } from "effect"
+import { Arbitrary, Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Metric, Option, Schema, Scope } from "effect"
 import { describe, expect, test } from "vitest"
 import { Collection, Migrations, Persistence } from "../src/index.ts"
 import { databaseFile, id, Note, persistenceOn, sqlite, withLogs } from "./fixtures.ts"
@@ -83,10 +83,24 @@ const readLocal = (path: string, store: Migrations.Local<any, string>) =>
     })
   )
 
-const applyOn = (path: string, registry: Migrations.Registry) => {
+const applyOn = (path: string, registry: Migrations.Registry, keptAt?: number) => {
   const database = sqlite(path)
+  const migration = Migrations.apply(registry, Migrations.promiseSql(database))
+  const run = keptAt === undefined ?
+    migration :
+    Clock.clockWith((clock) =>
+      migration.pipe(Effect.provideService(Clock.Clock, {
+        monotonicTimeNanos: clock.monotonicTimeNanos,
+        monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+        currentTimeNanos: clock.currentTimeNanos,
+        currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+        sleep: (duration) => clock.sleep(duration),
+        currentTimeMillis: Effect.succeed(keptAt),
+        currentTimeMillisUnsafe: () => keptAt
+      }))
+    )
   return Effect.runPromise(
-    Migrations.apply(registry, Migrations.promiseSql(database)).pipe(
+    run.pipe(
       Effect.ensuring(Effect.sync(() => database.close())),
       Effect.provide(ownMetrics())
     )
@@ -103,6 +117,31 @@ const keptRows = async (path: string) => {
     database.close()
   }
 }
+
+interface ArchivedRow {
+  readonly collection_id: string
+  readonly key: string
+  readonly version: number
+  readonly value: string
+  readonly reason: string
+  readonly kept_at: number
+}
+
+const archivedRows = (database: ReturnType<typeof sqlite>) =>
+  database.execute<ArchivedRow>("SELECT * FROM device_kept ORDER BY rowid")
+
+const createLegacyArchive = (database: ReturnType<typeof sqlite>) =>
+  database.execute(`CREATE TABLE IF NOT EXISTS device_kept (
+    collection_id TEXT NOT NULL, key TEXT NOT NULL, version INTEGER NOT NULL,
+    value TEXT NOT NULL, reason TEXT NOT NULL, kept_at INTEGER NOT NULL,
+    PRIMARY KEY (collection_id, key, version)
+  )`)
+
+const insertFromOldBuild = (database: ReturnType<typeof sqlite>, row: ArchivedRow) =>
+  database.execute(
+    "INSERT OR REPLACE INTO device_kept (collection_id, key, version, value, reason, kept_at) VALUES (?, ?, ?, ?, ?, ?)",
+    [row.collection_id, row.key, row.version, row.value, row.reason, row.kept_at]
+  )
 
 const v1 = (key: string, n: number, text = key) => ({ id: key, text, n })
 
@@ -362,6 +401,7 @@ describe("apply", () => {
     const path = databaseFile()
     const collection = id("notes")
     await writeLocal(path, notesAt(collection, 1), [v1("a", 1)])
+    await applyOn(path, Migrations.registry({ stores: [notesAt(collection, 1)] }))
     const registry = Migrations.registry({ stores: [notesAt(collection, 2)] })
     // The other program migrates between this one's first read of the registry and its transaction.
     const database = sqlite(path)
@@ -541,6 +581,7 @@ describe("apply", () => {
       const path = databaseFile()
       const collection = id("notes")
       await writeLocal(path, notesAt(collection, 1), original)
+      await applyOn(path, Migrations.registry({ stores: [notesAt(collection, 1)] }))
       const store = storeAtTwo(collection)
       const registry = Migrations.registry({ stores: [store] })
       const database = sqlite(path)
@@ -650,6 +691,249 @@ describe("apply", () => {
     expect(report.collections[0]).toMatchObject({ outcome: "reset", from: 3, to: 2, kept: 1, migrated: 0 })
     expect((await keptRows(path)).map(({ reason, version }) => [reason, version])).toEqual([["newer", 3]])
     expect(await readLocal(path, notesAt(collection, 2))).toEqual([])
+  })
+
+  test("repeated downgrades keep each v2 value under the same key at the same time", async () => {
+    const path = databaseFile()
+    const collection = id("notes")
+    const older = notesAt(collection, 1)
+    const newer = notesAt(collection, 2)
+    const downgrade = Migrations.registry({ stores: [older] })
+    const upgrade = Migrations.registry({ stores: [newer] })
+    const first = { ...v1("a", 1, "first"), tags: ["first"] }
+    const neighbor = { ...v1("b", 2), tags: [] }
+    const second = { ...v1("a", 3, "second"), tags: ["second"] }
+    const keptAt = 1234
+
+    await writeLocal(path, newer, [first, neighbor])
+    expect((await applyOn(path, downgrade, keptAt)).collections[0]).toMatchObject({
+      outcome: "reset",
+      from: 2,
+      to: 1,
+      kept: 2,
+      migrated: 0
+    })
+    expect(await readLocal(path, older)).toEqual([])
+    expect((await applyOn(path, downgrade, keptAt)).collections[0]).toMatchObject({ outcome: "current", kept: 0 })
+    expect((await applyOn(path, upgrade, keptAt)).collections[0]).toMatchObject({ outcome: "migrated", kept: 0 })
+
+    await writeLocal(path, newer, [second])
+    expect((await applyOn(path, downgrade, keptAt)).collections[0]).toMatchObject({ outcome: "reset", kept: 1 })
+    expect(await readLocal(path, older)).toEqual([])
+    const database = sqlite(path)
+    try {
+      const rows = (await archivedRows(database)).map((row) => ({ ...row, value: JSON.parse(row.value) }))
+      expect(rows).toHaveLength(3)
+      expect(rows).toEqual(expect.arrayContaining([first, neighbor, second].map((value) => ({
+        collection_id: collection,
+        key: `s:${value.id}`,
+        version: 2,
+        value,
+        reason: "newer",
+        kept_at: keptAt
+      }))))
+    } finally {
+      database.close()
+    }
+  })
+
+  test("retirement appends identical events and keeps an earlier reset for the same key", async () => {
+    const path = databaseFile()
+    const collection = id("notes")
+    const newer = notesAt(collection, 2)
+    const upgrade = Migrations.registry({ stores: [newer] })
+    const downgrade = Migrations.registry({ stores: [notesAt(collection, 1)] })
+    const retirement = Migrations.registry({
+      stores: [],
+      retired: [Migrations.retired({ id: collection, kind: "local", version: 2 })]
+    })
+    const row = { ...v1("a", 1), tags: ["kept"] }
+    const keptAt = 1234
+    await writeLocal(path, newer, [row])
+    await applyOn(path, downgrade, keptAt)
+    await applyOn(path, upgrade, keptAt)
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await writeLocal(path, newer, [row])
+      expect((await applyOn(path, retirement, keptAt)).collections[0]).toMatchObject({ outcome: "retired", kept: 1 })
+      expect((await applyOn(path, retirement, keptAt)).collections[0]).toMatchObject({ outcome: "retired", kept: 0 })
+    }
+    const database = sqlite(path)
+    try {
+      expect((await archivedRows(database)).map((entry) => ({ ...entry, value: JSON.parse(entry.value) }))).toEqual(
+        ["newer", "retired", "retired"].map((reason) => ({
+          collection_id: collection,
+          key: "s:a",
+          version: 2,
+          value: row,
+          reason,
+          kept_at: keptAt
+        }))
+      )
+    } finally {
+      database.close()
+    }
+  })
+
+  test("upgrades a legacy archive once across two connections and still accepts old builds' inserts", async () => {
+    const path = databaseFile()
+    const collection = id("notes")
+    const store = notesAt(collection, 2)
+    await writeLocal(path, store, [{ ...v1("active", 1), tags: [] }])
+    const registry = Migrations.registry({ stores: [store] })
+    const first = {
+      collection_id: collection,
+      key: "s:a",
+      version: 2,
+      value: "{ \"text\": \"café\" }\n",
+      reason: "newer",
+      kept_at: 1234
+    }
+    const legacy = [
+      first,
+      { ...first, key: "n:7", value: "unreadable bytes", reason: "unreadable", kept_at: 42 },
+      { ...first, version: 1, value: "{}", reason: "retired", kept_at: 5678 }
+    ]
+    const database = sqlite(path)
+    try {
+      await createLegacyArchive(database)
+      for (const row of legacy) await insertFromOldBuild(database, row)
+      const sql = Migrations.promiseSql(database)
+      const statements: Array<string> = []
+      const racing: Migrations.Sql = {
+        execute: (statement, params) =>
+          Effect.gen(function*() {
+            statements.push(statement)
+            // Both builds see the legacy schema before the other connection commits the upgrade.
+            if (statement === "BEGIN IMMEDIATE") yield* Effect.promise(() => applyOn(path, registry))
+            return yield* sql.execute(statement, params)
+          })
+      }
+      const run = () => Effect.runPromise(Migrations.apply(registry, racing).pipe(Effect.provide(ownMetrics())))
+      expect((await run()).collections[0]).toMatchObject({ outcome: "current", kept: 0 })
+      expect(statements.filter((statement) => !statement.startsWith("SELECT "))).toEqual(["BEGIN IMMEDIATE", "COMMIT"])
+      const copied = await archivedRows(database)
+      expect(copied).toHaveLength(legacy.length)
+      expect(copied).toEqual(expect.arrayContaining(legacy))
+
+      await createLegacyArchive(database)
+      const fromOldBuild = { ...first, value: "{\"text\":\"written by the older build\"}" }
+      await insertFromOldBuild(database, fromOldBuild)
+      statements.length = 0
+      expect((await run()).collections[0]).toMatchObject({ outcome: "current", kept: 0 })
+      expect(statements.every((statement) => statement.startsWith("SELECT "))).toBe(true)
+      expect(await archivedRows(database)).toEqual([...copied, fromOldBuild])
+    } finally {
+      database.close()
+    }
+  })
+
+  test("a failed first archive commit leaves no partial schema and can retry", async () => {
+    const path = databaseFile()
+    const store = notesAt(id("notes"), 1)
+    await writeLocal(path, store, [v1("a", 1)])
+    const registry = Migrations.registry({ stores: [store] })
+    const database = sqlite(path)
+    try {
+      const sql = Migrations.promiseSql(database)
+      const cause = new Error("first commit failed")
+      const failing: Migrations.Sql = {
+        execute: (statement, params) => statement === "COMMIT" ? Effect.fail(cause) : sql.execute(statement, params)
+      }
+      const exit = await Effect.runPromiseExit(Migrations.apply(registry, failing).pipe(Effect.provide(ownMetrics())))
+      expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toMatchObject({
+        collection: "collection_registry",
+        cause
+      })
+      expect(await database.execute("SELECT name FROM sqlite_master WHERE name = 'device_kept'")).toEqual([])
+      await Effect.runPromise(Migrations.apply(registry, sql).pipe(Effect.provide(ownMetrics())))
+      expect(await archivedRows(database)).toEqual([])
+    } finally {
+      database.close()
+    }
+  })
+
+  test("a busy legacy archive remains intact until the writer releases its lock", async () => {
+    const path = databaseFile()
+    const store = notesAt(id("notes"), 1)
+    await writeLocal(path, store, [v1("a", 1)])
+    const registry = Migrations.registry({ stores: [store] })
+    const owner = sqlite(path)
+    const reader = sqlite(path)
+    const row = { collection_id: store.id, key: "s:b", version: 2, value: "prior", reason: "newer", kept_at: 13 }
+    try {
+      await createLegacyArchive(owner)
+      await insertFromOldBuild(owner, row)
+      await owner.execute("BEGIN IMMEDIATE")
+      const apply = Migrations.apply(registry, Migrations.promiseSql(reader)).pipe(Effect.provide(ownMetrics()))
+      const exit = await Effect.runPromiseExit(apply)
+      expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toMatchObject({ collection: "collection_registry" })
+      expect(await archivedRows(reader)).toEqual([row])
+      await owner.execute("COMMIT")
+      await Effect.runPromise(apply)
+      await insertFromOldBuild(reader, row)
+      expect(await archivedRows(reader)).toEqual([row, row])
+    } finally {
+      owner.close()
+      reader.close()
+    }
+  })
+
+  test("a failed archive upgrade commit restores the legacy table and allows a retry on the same connection", async () => {
+    const path = databaseFile()
+    const collection = id("notes")
+    const newer = notesAt(collection, 2)
+    const registry = Migrations.registry({ stores: [notesAt(collection, 1)] })
+    const active = { ...v1("a", 2), tags: ["active"] }
+    await writeLocal(path, newer, [active])
+    const legacy = {
+      collection_id: collection,
+      key: "s:a",
+      version: 2,
+      value: "older raw value",
+      reason: "newer",
+      kept_at: 789
+    }
+    const database = sqlite(path)
+    try {
+      await createLegacyArchive(database)
+      await insertFromOldBuild(database, legacy)
+      const sql = Migrations.promiseSql(database)
+      const cause = new Error("archive commit failed")
+      const versionKey = () =>
+        database.execute("SELECT pk FROM pragma_table_info('device_kept') WHERE name = 'version'")
+      const failing: Migrations.Sql = {
+        execute: (statement, params) =>
+          statement === "COMMIT"
+            ? Effect.gen(function*() {
+              expect(yield* Effect.promise(versionKey)).toEqual([{ pk: 0 }])
+              expect(yield* Effect.promise(() => archivedRows(database))).toEqual([legacy])
+              return yield* Effect.fail(cause)
+            })
+            : sql.execute(statement, params)
+      }
+      const exit = await Effect.runPromiseExit(Migrations.apply(registry, failing).pipe(Effect.provide(ownMetrics())))
+      expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toMatchObject({
+        _tag: "MigrationFailed",
+        collection: "collection_registry",
+        cause
+      })
+      expect(await versionKey()).toEqual([{ pk: 3 }])
+      expect(await archivedRows(database)).toEqual([legacy])
+      expect(await readLocal(path, newer)).toEqual([active])
+
+      const report = await Effect.runPromise(Migrations.apply(registry, sql).pipe(Effect.provide(ownMetrics())))
+      expect(report.collections[0]).toMatchObject({ outcome: "reset", from: 2, to: 1, kept: 1 })
+      expect(await versionKey()).toEqual([{ pk: 0 }])
+      const [original, appended, ...extra] = await archivedRows(database)
+      expect(original).toEqual(legacy)
+      expect(appended).toMatchObject({ collection_id: collection, key: "s:a", version: 2, reason: "newer" })
+      expect(JSON.parse(appended!.value)).toEqual(active)
+      expect(extra).toEqual([])
+      expect(await readLocal(path, notesAt(collection, 1))).toEqual([])
+    } finally {
+      database.close()
+    }
   })
 
   test("sets aside the rows of a version with no history, as stored at 0", async () => {
@@ -919,6 +1203,7 @@ describe("apply", () => {
       const collection = id("notes")
       const original = [v1("a", 1), v1("b", 2)]
       await writeLocal(path, notesAt(collection, 1), original)
+      await applyOn(path, Migrations.registry({ stores: [notesAt(collection, 1)] }))
       const registry = Migrations.registry({ stores: [notesAt(collection, 2)] })
       const database = sqlite(path)
       const sql = Migrations.promiseSql(database)
