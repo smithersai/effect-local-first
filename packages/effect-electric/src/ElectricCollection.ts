@@ -727,16 +727,15 @@ export function make<A extends Row<unknown>, E = never, R = never>(
         yield* restart.open
       }),
       evict,
-      awaitTxId: (txid, timeout) => awaiting(() => utils.awaitTxId(txid, Duration.toMillis(timeout))),
+      awaitTxId: (txid, timeout) => awaiting(timeout, (delay) => utils.awaitTxId(txid, delay)),
       awaitMatch: (match, timeout) =>
-        awaiting(() =>
+        awaiting(timeout, (delay) =>
           utils.awaitMatch(
             (message) =>
               isChangeMessage(message) &&
               match({ operation: message.headers.operation, value: message.value as Partial<A> }),
-            Duration.toMillis(timeout)
-          )
-        )
+            delay
+          ))
     }
     return self.current
   })
@@ -789,11 +788,27 @@ const columnwise = (schema: RowSchema<unknown>): Schema.Codec<unknown> =>
     Object.fromEntries(Object.entries(schema.fields).map(([name, field]) => [name, Schema.optionalKey(field)]))
   ) as unknown as Schema.Codec<unknown>
 
-const awaiting = (wait: () => Promise<unknown>): Effect.Effect<void, AwaitTimeout | SyncFailed> =>
-  Effect.tryPromise({
-    try: wait,
-    catch: (cause) =>
-      cause instanceof TimeoutWaitingForTxIdError || cause instanceof TimeoutWaitingForMatchError
-        ? new AwaitTimeout()
-        : new SyncFailed({ cause })
-  }).pipe(Effect.asVoid)
+// Longer delays overflow the signed 32-bit timers used by the adapter.
+// Renew only an expired interval. A stopped collection must still fail the wait.
+const maxDelay = 2_147_483_647
+const awaiting = (
+  timeout: Duration.Input,
+  wait: (delay: number) => Promise<unknown>
+): Effect.Effect<void, AwaitTimeout | SyncFailed> => {
+  const interval = (remaining: number): Effect.Effect<void, AwaitTimeout | SyncFailed> =>
+    Effect.tryPromise({
+      try: () => wait(Math.min(remaining, maxDelay)),
+      catch: (cause) =>
+        cause instanceof TimeoutWaitingForTxIdError || cause instanceof TimeoutWaitingForMatchError
+          ? new AwaitTimeout()
+          : new SyncFailed({ cause })
+    }).pipe(
+      Effect.asVoid,
+      Effect.catchTag("AwaitTimeout", (error) =>
+        remaining > maxDelay ? interval(remaining - maxDelay) : Effect.fail(error))
+    )
+  return Effect.try({
+    try: () => Duration.toMillis(timeout),
+    catch: (cause) => new SyncFailed({ cause })
+  }).pipe(Effect.flatMap(interval))
+}

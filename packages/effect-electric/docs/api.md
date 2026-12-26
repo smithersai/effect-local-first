@@ -152,6 +152,9 @@ included, and:
 
 Both waits fail with `AwaitTimeout` after `timeout`, and with `SyncFailed` when
 the wait ends any other way, such as the collection being cleaned up.
+Both support `Duration.infinity`. For waits longer than 2,147,483,647
+milliseconds, the adapter waits in successive intervals until delivery,
+cleanup or the end of the requested duration.
 
 `applied` follows actual collection installation, including a persisted watcher's
 coordinator receipts and empty snapshots. A watcher's successful network batch
