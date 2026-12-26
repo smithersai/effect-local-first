@@ -11,6 +11,7 @@ ROOT = HERE.parents[1]
 REQUIRED = {
     "journal": {"wait", "advance", "commit"},
     "electric": {"certify", "deliver", "install"},
+    "eviction": {"wipe", "accept", "takeover", "read"},
     "migration": {"declaration", "history", "forward", "dispatch"},
     "redaction": {"errorName"},
 }

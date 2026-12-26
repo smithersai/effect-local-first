@@ -49,6 +49,7 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { rowsIn } from "./internal/Batch.ts"
+import { EVICT_GENERATION, evictionGeneration, freshSnapshot, readEviction } from "./internal/eviction.ts"
 import { fenced, type SyncControls } from "./internal/fence.ts"
 import { RequestFailed, ShapeSource } from "./ShapeSource.ts"
 import * as SyncPolicy from "./SyncPolicy.ts"
@@ -183,8 +184,8 @@ export interface ElectricCollection<A extends object>
    * when its `ShapeSource` next answers: keep a reader's requests waiting with `ShapeSource.gated` while they may not
    * read. The next collection made over the same id restores nothing. A persisted collection nobody read yet evicts
    * what the device stored too. A program that watches (`Persistence`'s `lock`) writes nothing, so it asks the program
-   * that stores the rows to evict through the coordinator, and evicts itself if it comes to write first. The rows leave
-   * it as that transaction arrives. Span `electric.shape.evict`.
+   * that stores the rows to evict through the coordinator. If it comes to write while that wipe is still outstanding,
+   * it evicts itself. The rows leave it as that transaction arrives. Span `electric.shape.evict`.
    */
   readonly evict: Effect.Effect<void>
   /**
@@ -510,33 +511,43 @@ export function make<A extends Row<unknown>, E = never, R = never>(
     let sessions = 0
     // Set by `evict` on a persisted collection nobody read yet: its stored rows go once TanStack DB restores them and
     // hands Electric's sync its controls (`controlled`).
-    let evicting = false
+    let evictOnStart = false
+    // undefined means no request. null is the generation of a collection that has never been wiped.
+    let pendingEviction: string | null | undefined
+    let installedEviction: string | null = null
+    let writingEviction: string | null = null
     const controlled = yield* Latch.make(false)
-    // One transaction: every row goes, and the stored resume state says to start over (Electric's own `reset`, newer
-    // than any it stored before now). TanStack DB guards all four alike: once the collection is cleaned up, each does
-    // nothing.
-    const truncate = (sync: SyncControls) => {
+    const service = yield* Effect.serviceOption(Persistence.Persistence)
+    const persistence =
+      options.persist !== undefined && Option.isSome(service) && Option.isSome(service.value.persistence)
+        ? service.value.persistence.value
+        : undefined
+    const coordinator = persistence?.coordinator
+    const schemaVersion = options.persist?.schemaVersion
+    // One transaction removes the rows, advances the eviction marker and stores Electric's resume reset.
+    const truncate = (sync: NonNullable<typeof controls>) => {
       sync.begin()
       sync.truncate()
       sync.metadata?.collection.set("electric:resume", { kind: "reset", updatedAt: Date.now() + 1 })
+      if (coordinator !== undefined) {
+        writingEviction = crypto.randomUUID()
+        sync.metadata!.collection.set(EVICT_GENERATION, writingEviction)
+      }
       sync.commit()
     }
     // A program that watches has no sync metadata (internal/oneWriter.ts): its truncate would be dropped.
     const watches = (sync: SyncControls) => options.persist !== undefined && sync.metadata === undefined
-    const service = yield* Effect.serviceOption(Persistence.Persistence)
-    const coordinator =
-      options.persist !== undefined && Option.isSome(service) && Option.isSome(service.value.persistence)
-        ? service.value.persistence.value.coordinator
-        : undefined
-    const askWriterToEvict = () =>
+    const askWriterToEvict = () => {
+      pendingEviction = installedEviction
       coordinator?.publish(options.id, {
         v: 1,
         dbName: "",
         collectionId: options.id,
         senderId: coordinator.getNodeId(),
         ts: Date.now(),
-        payload: { type: EVICT_MESSAGE }
+        payload: { type: EVICT_MESSAGE, schemaVersion, generation: pendingEviction }
       })
+    }
     const startSession = (params: Parameters<typeof electricOptions.sync.sync>[0]) => {
       const current = ++sessions
       halted = false
@@ -568,24 +579,69 @@ export function make<A extends Row<unknown>, E = never, R = never>(
         }
       }, () => current === sessions)) as Session
     }
+    const evictSession = (params: NonNullable<typeof controls>) => {
+      accepted = undefined
+      session?.cleanup()
+      if (watches(params)) askWriterToEvict()
+      else {
+        pendingEviction = undefined
+        truncate(params)
+      }
+      startSession(params)
+    }
     const collectionOptions = {
       ...electricOptions,
       sync: {
         ...electricOptions.sync,
         sync: (params: Parameters<typeof electricOptions.sync.sync>[0]) => {
           controls = params
-          if (evicting && watches(params)) askWriterToEvict()
-          if (evicting && !watches(params)) {
-            evicting = false
-            truncate(params)
+          if (evictOnStart) {
+            evictOnStart = false
+            if (watches(params)) askWriterToEvict()
+            else truncate(params)
           }
-          startSession(params)
+          const requested = pendingEviction
+          if (requested !== undefined && !watches(params)) {
+            // Delay the new writer's source until we know whether it should resume or start over. The old watcher
+            // session is already closed. A local eviction or another role change can supersede this start.
+            void readEviction(persistence!, options.id, schemaVersion!, installedEviction).then((stored) => {
+              if (controls !== params || session !== undefined) return
+              pendingEviction = undefined
+              if (stored === requested) truncate(params)
+              else if (stored !== installedEviction) {
+                // Missed the writer's broadcast. Retain the durable refill, but request a fresh snapshot rather
+                // than applying deltas to a different generation of rows in memory.
+                const metadata = params.metadata!
+                const collection = metadata.collection
+                writingEviction = stored
+                return startSession({
+                  ...params,
+                  metadata: {
+                    ...metadata,
+                    collection: {
+                      ...collection,
+                      get: freshSnapshot(collection.get)
+                    }
+                  }
+                })
+              }
+              startSession(params)
+            }).catch(params.markError)
+          } else {
+            startSession(params)
+          }
           Latch.openUnsafe(controlled)
-          const first = session!
+          const first = session
           return {
             ...first,
-            ...(first.loadSubset === undefined ? {} : { loadSubset: (demand: never) => session!.loadSubset!(demand) }),
-            cleanup: () => session!.cleanup()
+            ...(first?.loadSubset === undefined ? {} : { loadSubset: (demand: never) => session!.loadSubset!(demand) }),
+            cleanup: () => {
+              controls = undefined
+              writingEviction = null
+              sessions++
+              session?.cleanup()
+              session = undefined
+            }
           }
         }
       },
@@ -594,6 +650,7 @@ export function make<A extends Row<unknown>, E = never, R = never>(
         // needs its actual installed cursor to match the latest accepted response; resets and stale receipts cannot
         // certify a newer failed request. Metadata also certifies empty shapes, which have no row change event.
         installed = getMetadata("electric:resume") as typeof installed
+        installedEviction = evictionGeneration(getMetadata(EVICT_GENERATION))
         certify()
       }
     } as never
@@ -609,28 +666,31 @@ export function make<A extends Row<unknown>, E = never, R = never>(
         // A persisted collection nobody read yet still holds what the device stored: starting it hands Electric's
         // sync its controls once the stored rows are restored, and they go before the shape syncs from the start.
         if (options.persist === undefined) return
-        evicting = true
+        evictOnStart = true
         collection.tanstack.startSyncImmediate()
         return yield* controlled.await
       }
       // The session ends first, its requests aborted; then the rows and the resume state go, and a new session, whose
       // start closes the old one's fence, syncs from the start (`offset=-1`) once its `ShapeSource` answers.
-      session!.cleanup()
-      if (watches(controls)) {
-        evicting = true
-        askWriterToEvict()
-      } else {
-        truncate(controls)
-      }
-      startSession(controls)
+      evictSession(controls)
     }).pipe(Effect.withSpan("electric.shape.evict", { attributes: { "electric.collection": options.id } }))
     // Another program learned of a refusal while this one stores the rows: the wipe goes through here.
     if (coordinator !== undefined) {
       const off = coordinator.subscribe(options.id, (message) => {
-        const payload = message.payload as { readonly type?: unknown } | undefined
-        if (payload?.type === EVICT_MESSAGE && controls !== undefined && !watches(controls)) {
-          void run(evict, closing.signal)
-        }
+        const payload = message.payload as {
+          readonly type?: unknown
+          readonly schemaVersion?: unknown
+          readonly generation?: unknown
+        } | undefined
+        const params = controls
+        if (payload?.type !== EVICT_MESSAGE || params === undefined || watches(params)) return
+        // Older watchers send only the message type. A versioned request identifies the state the watcher saw.
+        // Advance the writer's marker synchronously so that two copies cannot both start a new session.
+        if (
+          payload.generation === undefined || (
+            payload.schemaVersion === schemaVersion && payload.generation === (writingEviction ?? installedEviction)
+          )
+        ) void run(evict, closing.signal)
       })
       yield* Effect.addFinalizer(() => Effect.sync(off))
     }
@@ -647,8 +707,8 @@ export function make<A extends Row<unknown>, E = never, R = never>(
       // The new session starts before `reconnect` returns, so a wait that follows it waits on that session.
       reconnect: Effect.gen(function*() {
         yield* woken.release
-        if (halted) {
-          session!.cleanup()
+        if (halted && session !== undefined) {
+          session.cleanup()
           startSession(controls!)
         }
         yield* restart.open
