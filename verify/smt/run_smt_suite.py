@@ -13,6 +13,7 @@ REQUIRED = {
     "electric": {"certify", "deliver", "install"},
     "eviction": {"wipe", "accept", "takeover", "read"},
     "migration": {"declaration", "history", "forward", "dispatch"},
+    "resolution": {"select"},
     "redaction": {"errorName"},
 }
 

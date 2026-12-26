@@ -365,6 +365,8 @@ export interface Registry {
   readonly epoch: number
 }
 
+const isFamilyMember = (family: string, collection: string) => collection.startsWith(`${family}:`)
+
 /**
  * Collects a program's declarations. Two stores or payloads with one id are
  * an `InvalidDeclaration`, as is an unstamped version no payload has.
@@ -378,9 +380,10 @@ export const registry = (options: {
   readonly outbox?: OutboxDeclaration | undefined
 }): Registry => {
   const retiredStores = options.retired ?? []
+  const stores = [...options.stores, ...retiredStores]
   const outbox = options.outbox ?? { payloads: [], mutations: [] }
   const seen = new Set<string>()
-  for (const id of [...options.stores, ...retiredStores].map((store) => store.id)) {
+  for (const { id } of stores) {
     if (seen.has(id)) throw new InvalidDeclaration({ store: id, message: "declared twice" })
     seen.add(id)
   }
@@ -404,24 +407,37 @@ export const registry = (options: {
     ...outbox.payloads.map((declared) => ["payload", declared.key, false, declared.schemaVersion]),
     ...retiredStores.map((store) => [`retired ${store.kind}`, store.id, store.family, store.schemaVersion])
   ].map((declaration) => JSON.stringify(declaration)).sort()
+  // An overlapping registry may already have been prepared using the old routing.
+  const families = stores.filter((store) => store._tag !== "Local" && store.family)
+  if (families.some((family) => stores.some((store) => isFamilyMember(family.id, store.id)))) {
+    declarations.push("most-specific-store-declaration")
+  }
   // The hash's first 52 bits, so the epoch stays a safe integer.
   const epoch = Number.parseInt(fnv1a(JSON.stringify(declarations)).slice(0, 13), 16)
   return { stores: options.stores, retired: retiredStores, outbox, epoch }
 }
 
-const belongs = (store: { readonly id: string; readonly family: boolean }, collection: string) =>
-  store.id === collection || (store.family && collection.startsWith(`${store.id}:`))
-
 /**
- * The declaration a stored collection belongs to: a store, a retired store,
- * or none.
+ * The declaration a stored collection belongs to. An exact id wins, then
+ * the family with the longest matching id, across active and retired stores.
  *
  * @category declarations
  * @since 0.3.0
  */
-export const declarationOf = (registry: Registry, collection: string): Store | Retired | undefined =>
-  registry.stores.find((store) => belongs(store._tag === "Local" ? { id: store.id, family: false } : store, collection))
-    ?? registry.retired.find((store) => belongs(store, collection))
+export const declarationOf = (registry: Registry, collection: string): Store | Retired | undefined => {
+  let family: Synced<any> | Retired | undefined
+  for (const declarations of [registry.stores, registry.retired]) {
+    for (const store of declarations) {
+      if (store.id === collection) return store
+      if (
+        store._tag !== "Local" && store.family &&
+        (family === undefined || store.id.length > family.id.length) &&
+        isFamilyMember(store.id, collection)
+      ) family = store
+    }
+  }
+  return family
+}
 
 /**
  * A collection opened that the registry doesn't declare, or at another
@@ -1161,6 +1177,7 @@ export const snapshot = (lock: Snapshot): Snapshot => {
  *   recorded: an old shape was edited;
  * - `version_went_back`: the store is at a lower version than recorded;
  * - `kind_changed`: a store changed kind;
+ * - `family_changed`: a recorded local store was retired as a family;
  * - `removed`: a store or payload the lock records is no longer declared, nor
  *   retired;
  * - `mutation_removed`: a mutation name the lock records is gone, neither
@@ -1178,6 +1195,7 @@ export interface Problem {
     | "history_changed"
     | "version_went_back"
     | "kind_changed"
+    | "family_changed"
     | "removed"
     | "mutation_removed"
     | "unrecorded"
@@ -1251,9 +1269,21 @@ export const check = (registry: Registry, lock: Snapshot | undefined): ReadonlyA
   const declared = entries(registry)
   const recorded = lock ?? { epoch: 0, stores: {}, payloads: {}, mutations: [] }
   const problems = [...compare(declared.stores, recorded.stores), ...compare(declared.payloads, recorded.payloads)]
-  const ids = new Set([...registry.stores, ...registry.retired].map((store) => store.id))
+  const ids = new Set(registry.stores.map((store) => store.id))
+  const retiredById = new Map(registry.retired.map((store) => [store.id, store]))
   for (const [id, entry] of Object.entries(recorded.stores)) {
-    if (!ids.has(id) && entry.retired !== true) problems.push({ store: id, problem: "removed" })
+    const retirement = retiredById.get(id)
+    if (retirement === undefined) {
+      if (!ids.has(id) && entry.retired !== true) problems.push({ store: id, problem: "removed" })
+      continue
+    }
+    if (retirement.kind !== entry.kind) problems.push({ store: id, problem: "kind_changed" })
+    // Versions in a retired local lock entry came from an exact, active declaration.
+    if (
+      retirement.family && entry.kind === "local" && (entry.retired !== true || Object.keys(entry.versions).length > 0)
+    ) {
+      problems.push({ store: id, problem: "family_changed" })
+    }
   }
   const keys = new Set(registry.outbox.payloads.map((declared) => declared.key))
   for (const key of Object.keys(recorded.payloads)) {

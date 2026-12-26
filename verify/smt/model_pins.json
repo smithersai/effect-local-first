@@ -98,5 +98,13 @@
       "end": "\n}",
       "sha256": "5b15329eae32d11d33cb4f24d57579f07d60bedbcbabc826a0b0b96fcd4ae0e7"
     }
+  },
+  "resolution": {
+    "select": {
+      "path": "packages/effect-tanstack-db/src/Migrations.ts",
+      "start": "export const declarationOf =",
+      "end": "\n  return family\n}",
+      "sha256": "816308ac859053fdeaca7ad17639c8cbac02da0d32c85e8148df50fef52825ff"
+    }
   }
 }
