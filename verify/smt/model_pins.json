@@ -36,7 +36,7 @@
       "path": "packages/effect-electric/src/ElectricCollection.ts",
       "start": "        installed = getMetadata",
       "end": "        certify()",
-      "sha256": "c594f54df86846f199f261b841524e8672ce96722668ec01ddf1bada57cfb110"
+      "sha256": "4155ecb78667270b14d5e323b489a0d5258c5804aba4efc1fdd7c3a90250b196"
     }
   },
   "migration": {
@@ -71,6 +71,32 @@
       "start": "export const errorName =",
       "end": "\n}\n",
       "sha256": "bb4077f0b9f01f7dca38703c1b7d424c72c1e82dde2a08db1c4b982781bc2311"
+    }
+  },
+  "eviction": {
+    "wipe": {
+      "path": "packages/effect-electric/src/ElectricCollection.ts",
+      "start": "    const truncate = (sync:",
+      "end": "      sync.commit()",
+      "sha256": "39758201bdeef08bfbbb2a70ddb3135d4adfc5fbdb2846771e0773d2fdb80f8f"
+    },
+    "accept": {
+      "path": "packages/effect-electric/src/ElectricCollection.ts",
+      "start": "        if (payload?.type !== EVICT_MESSAGE",
+      "end": ") void run(evict, closing.signal)",
+      "sha256": "9c7cf2702e96fe533f2c2956bffb881ad7aed931b70699db3cf86e889e054465"
+    },
+    "takeover": {
+      "path": "packages/effect-electric/src/ElectricCollection.ts",
+      "start": "      const requested = pendingEviction",
+      "end": "        }).catch(params.markError)",
+      "sha256": "df56bad8c7f91e5ebfef348676dd7a74016368f8242046f0575a2ae005030c81"
+    },
+    "read": {
+      "path": "packages/effect-electric/src/internal/eviction.ts",
+      "start": "export const readEviction =",
+      "end": "\n}",
+      "sha256": "5b15329eae32d11d33cb4f24d57579f07d60bedbcbabc826a0b0b96fcd4ae0e7"
     }
   }
 }

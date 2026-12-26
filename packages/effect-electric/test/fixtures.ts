@@ -87,13 +87,13 @@ export const databaseFile = () => join(tmpdir(), `effect-electric-${crypto.rando
  * `Persistence` over a SQLite file in Node, through TanStack DB's own browser persistence: its database is
  * node:sqlite, as a tab's is OPFS.
  */
-export const persistenceOn = (path: string, device?: string) =>
+export const persistenceOn = (path: string, device?: string, coordinator?: () => Persistence.Coordinator) =>
   Persistence.layer({
     open: () => sqlite(path),
     make: (database, coordinator) =>
       createBrowserWASQLitePersistence({ database, ...(coordinator ? { coordinator } : {}) }),
     ...(device === undefined ? {} : {
-      coordinator: () => new BrowserCollectionCoordinator({ dbName: device }),
+      coordinator: coordinator ?? (() => new BrowserCollectionCoordinator({ dbName: device })),
       lock: deviceLocks(device)
     })
   })

@@ -24,12 +24,12 @@ The manual [release workflow](.github/workflows/release.yml) verifies the source
 
 ## Verification
 
-| Gate | What it checks | Cloudflare result |
+| Gate | What it checks | Verified result |
 | --- | --- | --- |
 | Lean | Journal waiters, Electric fence ordering, migration indices and log-message independence | 10 audited theorems in 4 model modules |
-| Z3 | Journal wakeups, Electric response certification, forward migration and error labels | 4 satisfiable premise sets, 4 unsatisfiable counterexample queries, 11 source pins |
+| Z3 | Journal wakeups, Electric response certification and eviction, forward migration and error labels | 5 satisfiable premise sets, 5 unsatisfiable counterexample queries, 15 source pins |
 | Differential and concurrency fuzzing | Lean and TypeScript fence observations, plus two transaction sources interleaved with hydration | 8,921 differential traces and 4,096 transaction schedules |
-| Safety audit | Complete file inventory for package source and dependency patches | 29 entries, zero digest drift |
+| Safety audit | Complete file inventory for package source and dependency patches | 30 entries, zero digest drift |
 | Batch benchmark | Valid batch count and rejection of a malformed final message | 40 fresh processes per mode, all returned the expected results |
 
 Run `pnpm test` for the package suites. In `verify/lean`, run `lake build && node differential.ts`. From the root, run `python3 verify/smt/run_smt_suite.py`, `python3 scripts/check-safety-audit.py`, and `node verify/fuzz/transactions.mjs`.
