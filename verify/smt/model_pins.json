@@ -88,9 +88,9 @@
     },
     "takeover": {
       "path": "packages/effect-electric/src/ElectricCollection.ts",
-      "start": "          const requested = pendingEviction",
-      "end": "            }).catch(params.markError)",
-      "sha256": "3a065e2ec7e946dbc852220bc849f7814ecab52fbaf96717e816507490955738"
+      "start": "      const requested = pendingEviction",
+      "end": "        }).catch(params.markError)",
+      "sha256": "df56bad8c7f91e5ebfef348676dd7a74016368f8242046f0575a2ae005030c81"
     },
     "read": {
       "path": "packages/effect-electric/src/internal/eviction.ts",

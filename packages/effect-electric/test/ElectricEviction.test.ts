@@ -1,5 +1,5 @@
 import { BrowserCollectionCoordinator } from "@tanstack/browser-db-sqlite-persistence"
-import { Effect, Exit, Layer, Schema, Scope } from "effect"
+import { Effect, Exit, Layer, Schema, Scope, Stream } from "effect"
 import { rmSync } from "node:fs"
 import { expect, test, vi } from "vitest"
 import { ElectricCollection, ShapeSource } from "../src/index.ts"
@@ -239,42 +239,83 @@ test("older watchers without a generation still request a wipe", async () => {
   )
 })
 
-test.each(["close", "evict"])("a delayed takeover cannot start a stale session after %s", async (action) => {
-  let release!: () => void
-  const pending = new Promise<null>((resolve) => {
-    release = () => resolve(null)
-  })
-  const read = vi.spyOn(Eviction, "readEviction").mockReturnValueOnce(pending)
-  try {
-    await onDevice((path, id, device) =>
-      Effect.gen(function*() {
-        const source = scripted()
-        source.answer("old", "0_1")
-        const writer = yield* open(path, id, device, source)
-        yield* ready(writer.notes.preload)
-        yield* ready(writer.notes.currentApplied)
-        const offline = scripted()
-        const watcher = yield* open(path, id, device, offline)
-        yield* ready(watcher.notes.restored)
-        yield* eventually(() => offline.requests.length === 1)
-        watcher.coordinator.holdEvictions = true
-        yield* watcher.notes.evict
-        yield* eventually(() => offline.requests.length === 2)
-        yield* writer.close
-        yield* eventually(() => read.mock.calls.length === 1)
-        if (action === "close") yield* watcher.close
-        else {
+test.each(["close", "evict", "reject", "retry"])(
+  "a delayed takeover cannot start a stale session after %s",
+  async (action) => {
+    let release!: () => void
+    const pending = new Promise<null>((resolve, reject) => {
+      release = () =>
+        action === "reject" || action === "retry"
+          ? reject(new Error("metadata temporarily unavailable"))
+          : resolve(null)
+    })
+    const read = vi.spyOn(Eviction, "readEviction").mockReturnValueOnce(pending)
+    try {
+      await onDevice((path, id, device) =>
+        Effect.gen(function*() {
+          const source = scripted()
+          source.answer("old", "0_1")
+          const writer = yield* open(path, id, device, source)
+          yield* ready(writer.notes.preload)
+          yield* ready(writer.notes.currentApplied)
+          const offline = scripted()
+          const watcher = yield* open(path, id, device, offline)
+          yield* ready(watcher.notes.restored)
+          yield* eventually(() => offline.requests.length === 1)
+          watcher.coordinator.holdEvictions = true
           yield* watcher.notes.evict
-          yield* eventually(() => offline.requests.length === 3 && storedRows(path, id) === 0)
-        }
-        release()
-        yield* Effect.sleep("50 millis")
-        expect(offline.requests).toHaveLength(action === "close" ? 2 : 3)
-        expect(storedRows(path, id)).toBe(action === "close" ? 1 : 0)
-      })
-    )
-  } finally {
-    release()
-    read.mockRestore()
+          yield* eventually(() => offline.requests.length === 2)
+          yield* writer.close
+          yield* eventually(() => read.mock.calls.length === 1)
+          if (action === "retry") {
+            release()
+            yield* ready(watcher.notes.sync.pipe(Stream.filter((event) => event._tag === "Stopped"), Stream.runHead))
+            expect(storedRows(path, id)).toBe(1)
+            yield* watcher.notes.reconnect
+            yield* eventually(() => offline.requests.length === 3 && storedRows(path, id) === 0)
+            expect(read).toHaveBeenCalledTimes(2)
+            return
+          }
+          if (action === "close") yield* watcher.close
+          else {
+            yield* watcher.notes.evict
+            yield* eventually(() => offline.requests.length === 3 && storedRows(path, id) === 0)
+          }
+          release()
+          yield* Effect.sleep("50 millis")
+          if (action === "reject") expect(watcher.notes.tanstack.status).not.toBe("error")
+          expect(offline.requests).toHaveLength(action === "close" ? 2 : 3)
+          expect(storedRows(path, id)).toBe(action === "close" ? 1 : 0)
+        })
+      )
+    } finally {
+      release()
+      read.mockRestore()
+    }
   }
+)
+
+test("a new watcher evicts a previously refilled database after both programs restart", async () => {
+  await onDevice((path, id, device) =>
+    Effect.gen(function*() {
+      const original = scripted()
+      original.answer("old", "0_1")
+      const first = yield* open(path, id, device, original)
+      yield* ready(first.notes.preload)
+      yield* ready(first.notes.currentApplied)
+      original.answer("refill", "0_2")
+      yield* first.notes.evict
+      yield* eventually(() => first.notes.tanstack.has("refill"))
+      yield* ready(first.notes.currentApplied)
+      yield* first.close
+      const writer = yield* open(path, id, device, scripted())
+      yield* ready(writer.notes.restored)
+      const watcher = yield* open(path, id, device, scripted())
+      yield* ready(watcher.notes.restored)
+      expect(ids(watcher.notes)).toEqual(["refill"])
+      yield* watcher.notes.evict
+      yield* eventually(() => storedRows(path, id) === 0 && !writer.notes.tanstack.has("refill"))
+      expect(watcher.coordinator.evictions).toHaveLength(1)
+    })
+  )
 })

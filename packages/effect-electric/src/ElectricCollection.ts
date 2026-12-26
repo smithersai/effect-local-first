@@ -589,6 +589,45 @@ export function make<A extends Row<unknown>, E = never, R = never>(
       }
       startSession(params)
     }
+    const startOrRecover = (params: NonNullable<typeof controls>) => {
+      const requested = pendingEviction
+      if (requested !== undefined && !watches(params)) {
+        // Delay the new writer's source until we know whether it should resume or start over. The old watcher
+        // session is already closed. A local eviction or another role change can supersede this start.
+        halted = false
+        void readEviction(persistence!, options.id, schemaVersion!, installedEviction).then((stored) => {
+          if (controls !== params || session !== undefined) return
+          pendingEviction = undefined
+          if (stored === requested) truncate(params)
+          else if (stored !== installedEviction) {
+            // Missed the writer's broadcast. Retain the durable refill, but request a fresh snapshot rather
+            // than applying deltas to a different generation of rows in memory.
+            const metadata = params.metadata!
+            const collection = metadata.collection
+            writingEviction = stored
+            return startSession({
+              ...params,
+              metadata: {
+                ...metadata,
+                collection: {
+                  ...collection,
+                  get: freshSnapshot(collection.get)
+                }
+              }
+            })
+          }
+          startSession(params)
+        }, (cause: Error) => {
+          // An evict or close may have superseded the read. A live failure leaves the request pending
+          // and reconnect retries the metadata read before the source may write.
+          if (controls === params && session === undefined) {
+            Effect.runForkWith(context)(stopped(cause), { signal: closing.signal })
+          }
+        }).catch(params.markError)
+      } else {
+        startSession(params)
+      }
+    }
     const collectionOptions = {
       ...electricOptions,
       sync: {
@@ -600,42 +639,16 @@ export function make<A extends Row<unknown>, E = never, R = never>(
             if (watches(params)) askWriterToEvict()
             else truncate(params)
           }
-          const requested = pendingEviction
-          if (requested !== undefined && !watches(params)) {
-            // Delay the new writer's source until we know whether it should resume or start over. The old watcher
-            // session is already closed. A local eviction or another role change can supersede this start.
-            void readEviction(persistence!, options.id, schemaVersion!, installedEviction).then((stored) => {
-              if (controls !== params || session !== undefined) return
-              pendingEviction = undefined
-              if (stored === requested) truncate(params)
-              else if (stored !== installedEviction) {
-                // Missed the writer's broadcast. Retain the durable refill, but request a fresh snapshot rather
-                // than applying deltas to a different generation of rows in memory.
-                const metadata = params.metadata!
-                const collection = metadata.collection
-                writingEviction = stored
-                return startSession({
-                  ...params,
-                  metadata: {
-                    ...metadata,
-                    collection: {
-                      ...collection,
-                      get: freshSnapshot(collection.get)
-                    }
-                  }
-                })
-              }
-              startSession(params)
-            }).catch(params.markError)
-          } else {
-            startSession(params)
-          }
+          startOrRecover(params)
           Latch.openUnsafe(controlled)
+          // Only oneWriter can defer a takeover. It consumes cleanup alone. Outside election, progressive
+          // mode starts synchronously and its subset loader follows each replacement session.
           const first = session
           return {
             ...first,
             ...(first?.loadSubset === undefined ? {} : { loadSubset: (demand: never) => session!.loadSubset!(demand) }),
             cleanup: () => {
+              halted = false
               controls = undefined
               writingEviction = null
               sessions++
@@ -707,9 +720,9 @@ export function make<A extends Row<unknown>, E = never, R = never>(
       // The new session starts before `reconnect` returns, so a wait that follows it waits on that session.
       reconnect: Effect.gen(function*() {
         yield* woken.release
-        if (halted && session !== undefined) {
-          session.cleanup()
-          startSession(controls!)
+        if (halted) {
+          session?.cleanup()
+          startOrRecover(controls!)
         }
         yield* restart.open
       }),
