@@ -42,3 +42,10 @@ describe("errorName", () => {
     expect(errorName(new Wrapper({ cause: new RangeError("x") }))).toBe("Wrapper")
   })
 })
+
+test("accepts identifiers at the length limit and rejects longer serialized names", () => {
+  const name = "A".repeat(128)
+  expect(errorName({ _tag: name })).toBe(name)
+  expect(errorName({ name })).toBe(name)
+  expect(errorName({ name: `${name}A` })).toBe("object")
+})
