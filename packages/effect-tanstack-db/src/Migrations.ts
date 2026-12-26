@@ -895,6 +895,8 @@ export type UpgradedWrite =
 export interface OutboxUpgrade {
   readonly stamp: Readonly<Record<string, number>>
   readonly write: (stored: string) => UpgradedWrite
+  /** Resolve the original mutation name once for parked writes. Omit to keep their stored names. */
+  readonly mutationName?: ((name: string) => string) | undefined
 }
 
 interface StoredMutation {
@@ -959,6 +961,8 @@ export const outbox = (registry: Registry): OutboxUpgrade => {
   const declaration = registry.outbox
   const payloads = new Map(declaration.payloads.map((declared) => [declared.key, declared]))
   const stamp = Object.fromEntries(declaration.payloads.map((declared) => [declared.key, declared.schemaVersion]))
+  const renamed = new Map(Object.entries(declaration.renamed ?? {}))
+  const mutationName = (name: string) => renamed.get(name) ?? name
   const write = (stored: string): UpgradedWrite => {
     let parsed: StoredWrite
     try {
@@ -967,7 +971,7 @@ export const outbox = (registry: Registry): OutboxUpgrade => {
       return parked("unreadable")
     }
     if (typeof parsed !== "object" || parsed === null || !Array.isArray(parsed.mutations)) return parked("unreadable")
-    const name = declaration.renamed?.[parsed.mutationFnName] ?? parsed.mutationFnName
+    const name = mutationName(parsed.mutationFnName)
     if (!declaration.mutations.includes(name)) return parked("mutation")
     if (parsed.valueEncoding !== undefined && parsed.valueEncoding !== 2 && parsed.valueEncoding !== 3) {
       return parked("unreadable")
@@ -1044,7 +1048,7 @@ export const outbox = (registry: Registry): OutboxUpgrade => {
       return parked("invalid")
     }
   }
-  return { stamp, write }
+  return { stamp, write, mutationName }
 }
 
 // ---------------------------------------------------------------------------

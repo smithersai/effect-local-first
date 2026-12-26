@@ -494,7 +494,8 @@ interface StampedParked {
  */
 const stampedParkedIn = (
   storage: StorageAdapter,
-  principal: Principal | undefined
+  principal: Principal | undefined,
+  mutationName: ((name: string) => string) | undefined
 ): Effect.Effect<ReadonlyArray<StampedParked>> =>
   Effect.gen(function*() {
     const keys = yield* Effect.tryPromise(() => storage.keys())
@@ -515,7 +516,8 @@ const stampedParkedIn = (
         stamp,
         write: {
           id: key.slice(PARKED_PREFIX.length),
-          name: parked.name,
+          // Resolve from the stored name each time so reopening cannot apply another rename to the result.
+          name: mutationName?.(parked.name) ?? parked.name,
           reason: parked.reason,
           rows: readWrite(parked.write).rows
         }
@@ -530,13 +532,6 @@ const stampedParkedIn = (
       []
     )
   ))
-
-/** The writes parked in `storage` that are `principal`'s. Fails and skips as `stampedParkedIn` does. */
-const parkedIn = (storage: StorageAdapter, principal: Principal | undefined): Effect.Effect<ReadonlyArray<Parked>> =>
-  Effect.map(
-    stampedParkedIn(storage, principal),
-    (writes) => writes.filter(({ stamp }) => owns(principal, stamp)).map(({ write }) => write)
-  )
 
 // The error names a mutation's failure becomes. Their messages are fixed, so the library's substring rules never read
 // anything else, and `shouldRetry` decides on the name alone.
@@ -1391,7 +1386,8 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
 
       // Each parked write goes to its feature, which shows it Not sent; one it took leaves the outbox.
       // One no feature takes stays parked, never sent: it is logged again on each load, so it is never forgotten silently.
-      for (const { stamp, write } of yield* stampedParkedIn(options.storage, options.principal)) {
+      const storedParked = stampedParkedIn(options.storage, options.principal, options.upgrade?.mutationName)
+      for (const { stamp, write } of yield* storedParked) {
         // An earlier feature's `take` may still have been pending when the principal changed. The writes were chosen
         // for the principal that was current then, so each is asked again here, with nothing between this and its
         // `take`: one that is no longer the principal's is not handed over, and stays parked for its owner's return.
@@ -1431,7 +1427,10 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
             yield* accept
             yield* discard(write.id)
           }),
-        parked: parkedIn(options.storage, options.principal),
+        parked: Effect.map(
+          storedParked,
+          (writes) => writes.filter(({ stamp }) => owns(options.principal, stamp)).map(({ write }) => write)
+        ),
         discard
       })
     })
