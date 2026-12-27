@@ -67,6 +67,21 @@ describe("fenced", () => {
     expect(calls).toEqual([])
   })
 
+  test("eviction during a batch stops every remaining write and acknowledges the commit", () => {
+    const live = controls()
+    drive(live.base)
+    for (let cut = 1; cut < live.calls.length; cut++) {
+      const { calls, base } = controls()
+      // Close immediately after the last allowed call, including just before commit.
+      const sync = fenced(base, () => calls.length < cut)
+      expect(drive(sync)).toBe(true)
+      expect(calls).toEqual(live.calls.slice(0, cut))
+      expect(sync.metadata.row.get("a")).toBe("row:a")
+      sync.markReady()
+      expect(calls.at(-1)).toBe("markReady")
+    }
+  })
+
   test("controls with no metadata, or no row metadata, stay so", () => {
     const { base } = controls()
     const { metadata: _metadata, ...bare } = base

@@ -12,6 +12,7 @@ run_cmd do
     ``LocalFirst.Journal.monotone_resume, ``LocalFirst.Journal.stopped_before_target,
     ``LocalFirst.Migration.indices_in_bounds, ``LocalFirst.Migration.visits_each_step,
     ``LocalFirst.Migration.indices_length, ``LocalFirst.Migration.indices_at,
+    ``LocalFirst.Migration.indices_membership_iff, ``LocalFirst.Migration.indices_split,
     ``LocalFirst.Redaction.message_noninterference, ``LocalFirst.Redaction.label_valid_or_fallback]
   for claim in claims do
     for dependency in ← collectAxioms claim do

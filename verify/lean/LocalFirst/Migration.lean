@@ -30,4 +30,29 @@ theorem indices_at (first start target offset : Nat) (valid : first ≤ start)
   simp [indices]
   omega
 
+/-- The exact half-open interval of function indices, including an empty plan. -/
+theorem indices_membership_iff (first start target index : Nat) (valid : first ≤ start) :
+    index ∈ indices first start target ↔ start - first ≤ index ∧ index < target - first := by
+  simp only [indices, List.mem_map, List.mem_range]
+  constructor
+  · rintro ⟨offset, bound, rfl⟩
+    omega
+  · rintro ⟨lo, hi⟩
+    exact ⟨index - (start - first), by omega, by omega⟩
+
+/-- Stopping at an intermediate schema version and resuming visits exactly
+    the same migration functions in the same order as upgrading directly. -/
+theorem indices_split (first start middle target : Nat)
+    (lo : start ≤ middle) (hi : middle ≤ target) :
+    indices first start middle ++ indices first middle target =
+      indices first start target := by
+  unfold indices
+  rw [show target - start = middle - start + (target - middle) by omega,
+      List.range_add, List.map_append, List.map_map]
+  congr 1
+  apply List.map_congr_left
+  intro i _
+  simp only [Function.comp_apply]
+  omega
+
 end LocalFirst.Migration
