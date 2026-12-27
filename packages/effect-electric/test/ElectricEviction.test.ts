@@ -1,5 +1,5 @@
 import { BrowserCollectionCoordinator } from "@tanstack/browser-db-sqlite-persistence"
-import { Effect, Exit, Layer, Schema, Scope, Stream } from "effect"
+import { Effect, Exit, Fiber, Layer, Schema, Scope, Stream } from "effect"
 import { rmSync } from "node:fs"
 import { expect, test, vi } from "vitest"
 import { ElectricCollection, ShapeSource } from "../src/index.ts"
@@ -215,6 +215,35 @@ test("duplicate and stale eviction requests preserve a refill, and a new evictio
       yield* watcher.notes.evict
       yield* eventually(() => !watcher.notes.tanstack.has("fresh") && storedRows(path, id) === 0)
       expect(watcher.coordinator.evictions).toHaveLength(2)
+    })
+  )
+})
+
+test("evicting after a cleanup waits for the restarted collection's wipe", async () => {
+  await onDevice((path, id, device) =>
+    Effect.gen(function*() {
+      const source = scripted()
+      source.answer("old", "0_1")
+      const { notes } = yield* open(path, id, device, source)
+      yield* ready(notes.preload)
+      yield* ready(notes.currentApplied)
+      source.offline()
+      yield* Effect.promise(() => notes.tanstack.cleanup())
+      expect(storedRows(path, id)).toBe(1)
+
+      const before = source.requests.length
+      let done = false
+      const evicting = yield* notes.evict.pipe(
+        Effect.andThen(Effect.sync(() => {
+          done = true
+        })),
+        Effect.forkScoped({ startImmediately: true })
+      )
+      // Stored rows are restored asynchronously, so the wipe cannot have happened yet.
+      expect(done).toBe(false)
+      yield* ready(Fiber.join(evicting))
+      yield* eventually(() => storedRows(path, id) === 0 && source.requests.length > before)
+      expect(source.requests.at(-1)!.searchParams.get("offset")).toBe("-1")
     })
   )
 })

@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- After a persisted collection stops, `evict` waits for its next sync to
+  restore and clear the rows.
+- Shape responses omit connection-specific headers, including additional
+  names listed in `Connection`.
+- Body faults preserve responses with no body. Retry delays ignore
+  free-form text and interpret all three HTTP date formats in GMT.
+
 - Electric is called with `redirect: "manual"`, keeping the host's other
   `FetchHttpClient.RequestInit` options. The default fetch transport used to
   follow a redirect, sending Electric's secret to its target and returning

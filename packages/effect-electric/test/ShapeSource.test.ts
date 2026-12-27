@@ -34,6 +34,11 @@ beforeAll(async () => {
       }
       return
     }
+    if (request.url === "/empty") {
+      response.writeHead(204)
+      response.end()
+      return
+    }
     // A body that breaks off: the connection drops after its first bytes.
     if (request.url?.startsWith("/broken") === true) {
       response.writeHead(200, { "content-type": "application/json", "content-length": "100" })
@@ -315,6 +320,14 @@ describe("the faulty source", () => {
       )
     )
     expect(error._tag).toBe("RequestFailed")
+  })
+
+  test.each(["corrupt", "cut", "drop"] as const)("%s preserves bodyless responses", async (fault) => {
+    const response = await faulty((faults) =>
+      Effect.andThen(fault === "corrupt" ? faults.corrupt() : faults[fault](1), request("/empty"))
+    )
+    expect(response.status).toBe(204)
+    expect(response.body).toBeNull()
   })
 
   test("corrupt answers with the real status and headers, and a body cut short", async () => {

@@ -244,6 +244,8 @@ export const layerFaulty = (
           const response = yield* real.request(url, init)
           const after = yield* Ref.get(fault)
           if (after?._tag === "Stall" && applies(after.requests, parsed)) yield* healed.await
+          // A body fault has nothing to change on a bodyless response.
+          if (response.body === null) return response
           if (after?._tag === "Corrupt" && applies(after.requests, parsed)) {
             return new Response("[{", { status: response.status, headers: response.headers })
           }

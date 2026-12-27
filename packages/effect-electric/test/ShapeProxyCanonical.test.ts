@@ -212,3 +212,36 @@ describe("Upstream", () => {
     expect(viaAmbient).toEqual([])
   })
 })
+
+test.each(
+  [
+    ["streamed", 200, undefined],
+    ["guarded", 200, { keyColumns: ["id"], allows: () => true }],
+    ["bodyless", 204, undefined]
+  ] as const
+)("a %s response keeps Electric's cursor and removes connection headers", async (_, status, rowAccess) => {
+  const fetch: typeof globalThis.fetch = async () =>
+    new Response(status === 204 ? null : "[]", {
+      status,
+      headers: {
+        connection: "keep-alive, X-Hop",
+        "keep-alive": "timeout=5",
+        "transfer-encoding": "chunked",
+        "x-hop": "1",
+        "electric-offset": "0_1"
+      }
+    })
+  const handler = HttpEffect.toWebHandler(
+    ShapeProxy.make({ url: ELECTRIC_URL, shape: { table: "notes" }, rowAccess }).pipe(
+      Effect.provide(Layer.mergeAll(FetchHttpClient.layer, Logger.layer([]))),
+      Effect.provideService(FetchHttpClient.Fetch, fetch)
+    )
+  )
+  const response = await handler(new Request("http://app.test/api/shape?offset=-1"))
+  expect(response.status).toBe(status)
+  expect(await response.text()).toBe(status === 204 ? "" : "[]")
+  expect(response.headers.get("electric-offset")).toBe("0_1")
+  for (const name of ["connection", "keep-alive", "transfer-encoding", "x-hop"]) {
+    expect(response.headers.has(name)).toBe(false)
+  }
+})

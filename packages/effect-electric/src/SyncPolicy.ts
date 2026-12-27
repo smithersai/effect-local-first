@@ -64,6 +64,17 @@ export const defaultPolicy: Schedule.Schedule<Duration.Duration> = backoff({ ini
  */
 export const MAX_RETRY_AFTER_MS = 60_000
 
+// Restrict Date.parse to the three HTTP-date forms. Asctime has no explicit time zone but still denotes GMT.
+const shortDay = "(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)"
+const longDay = "(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
+const month = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+const clock = "(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]"
+const httpDate = new RegExp(
+  `^(?:${shortDay}, [0-9]{2} ${month} [0-9]{4}|${longDay}, [0-9]{2}-${month}-[0-9]{2}) ${clock} GMT$`,
+  "i"
+)
+const asctime = new RegExp(`^${shortDay} ${month} [ 0-9][0-9] ${clock} [0-9]{4}$`, "i")
+
 /**
  * A `retry-after` header's delay in milliseconds at `nowMs`, from its delay seconds or its HTTP date (RFC 9110
  * §10.2.3), at most `MAX_RETRY_AFTER_MS`; a date already past is 0. Undefined when the header is absent or malformed.
@@ -74,12 +85,11 @@ export const MAX_RETRY_AFTER_MS = 60_000
 export const retryAfterMs = (header: string | null | undefined, nowMs: number): number | undefined => {
   const value = header?.trim()
   if (value === undefined || value === "") return undefined
-  const ms = /^\d+$/.test(value)
-    ? Number(value) * 1_000
-    : /[a-z]/i.test(value) && !Number.isNaN(Date.parse(value))
-    ? Math.max(0, Date.parse(value) - nowMs)
-    : undefined
-  return ms === undefined ? undefined : Math.min(ms, MAX_RETRY_AFTER_MS)
+  if (/^\d+$/.test(value)) return Math.min(Number(value) * 1_000, MAX_RETRY_AFTER_MS)
+  const date = asctime.test(value) ? `${value} GMT` : httpDate.test(value) ? value : undefined
+  if (date === undefined) return undefined
+  const ms = Date.parse(date) - nowMs
+  return Number.isNaN(ms) ? undefined : Math.min(Math.max(0, ms), MAX_RETRY_AFTER_MS)
 }
 
 /**

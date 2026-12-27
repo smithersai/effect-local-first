@@ -313,8 +313,19 @@ export const config = (options: { readonly url?: string } = {}): Config.Config<C
  * browser's own origin, so Electric's CORS headers would only open it to
  * other sites.
  */
-const dropped = (name: string) =>
-  name === "content-encoding" || name === "content-length" || name.startsWith("access-control-")
+const dropped: ReadonlySet<string> = new Set([
+  "content-encoding",
+  "content-length",
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade"
+])
 
 /** Electric's headers that let a browser or CDN keep or revalidate a response; a `"no-store"` shape drops them. */
 const caching: ReadonlySet<string> = new Set([
@@ -569,9 +580,13 @@ export const make = <R = never>(
     }
     const { status, headers, stream } = response.value
     yield* answered(status, "electric")
+    // Connection can name additional headers that apply only to this hop.
+    const hop = new Set(headers["connection"]?.toLowerCase().split(",").map((name) => name.trim()))
     const responseHeaders = {
       ...Object.fromEntries(
-        Object.entries(headers).filter(([key]) => !dropped(key) && (keeps || !caching.has(key)))
+        Object.entries(headers).filter(([key]) =>
+          !dropped.has(key) && !key.startsWith("access-control-") && !hop.has(key) && (keeps || !caching.has(key))
+        )
       ),
       ...ownHeaders
     }

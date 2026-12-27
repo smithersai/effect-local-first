@@ -650,6 +650,8 @@ export function make<A extends Row<unknown>, E = never, R = never>(
             cleanup: () => {
               halted = false
               controls = undefined
+              // A later evict must wait until the next sync has restored the persisted rows.
+              Latch.closeUnsafe(controlled)
               writingEviction = null
               sessions++
               session?.cleanup()
