@@ -1,0 +1,7 @@
+# https://github.com/smithersai/smithers/tree/00e4e7a05958921c59b8425434b745b26abf4895
+c277dceca21f36c9d0f46712cfd382f1c118549dcb78c1f54372d78d9aaa12a5  packages/effect-electric/src/ShapeSource.ts
+4f55db86f513c0215901f90581874db882920bb3c3d4446629213a1b14bc505f  packages/effect-electric/test/ShapeSource.test.ts
+1ef6014db9f60f23851f4bc739a9e18c581cb187191815ff6f3ff0275a2f9377  packages/effect-tanstack-db/src/Collection.ts
+cbb624bedaa426e8ba3f7e1e4efee821cdb7de2bdb10f897e4be025d7796b422  packages/effect-tanstack-db/src/internal/oneWriter.ts
+5aaa365e3286cfe5f319e0c6665d0b50793827dfe0961b68781060ccd22d33c9  packages/effect-tanstack-db/test/OneWriter.test.ts
+568d1273645848429c8ad238097585fc11c4d28578054c44e0ad0bfe6c6fd810  packages/effect-tanstack-db/test/SyncRoles.test.ts

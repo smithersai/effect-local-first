@@ -51,3 +51,15 @@ The manual [release workflow](.github/workflows/release.yml) verifies the source
 Run `pnpm test` for the package suites. In `verify/lean`, run `lake build && node differential.ts`. From the root, run `python3 verify/smt/run_smt_suite.py`, `python3 scripts/check-safety-audit.py`, and `node verify/fuzz/transactions.mjs`.
 
 Run `node bench/batch.mjs` after installing dependencies. Each observation times one valid and one malformed 200-message batch after module loading. The cold measurement uses the first call pair in a fresh process. The warm measurement follows 50 untimed pairs in a separate fresh process. The runner alternates mode order and reports median, p95, p99 and IQR in milliseconds per pair. In Cloudflare run `a9226f114b4468ef5f904438`, the median was 13.026 ms cold and 1.376 ms warm.
+
+## Shared lifecycle code
+
+[Smithers SDK](https://github.com/smithersai/smithers/tree/00e4e7a05958921c59b8425434b745b26abf4895) maintains the
+Electric shape responses, writer elections and their lifecycle tests. This package pins those files locally so
+tests and builds work offline. `pnpm check:lifecycle` verifies their bytes against
+[`tools/sdk-lifecycle.sha256`](tools/sdk-lifecycle.sha256).
+
+To update, land the source and fixture changes in Smithers first. Copy every
+listed file from the same SDK revision, relative to the linked directory.
+Update both revision links, regenerate the checksums and run `pnpm check` and
+`pnpm test`. Keep client-specific behavior outside the pinned files.

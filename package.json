@@ -6,7 +6,8 @@
   "scripts": {
     "build": "pnpm -r build",
     "test": "pnpm -r test",
-    "check": "pnpm -r check",
+    "check:lifecycle": "if command -v sha256sum >/dev/null; then sha256sum -c tools/sdk-lifecycle.sha256; else shasum -a 256 -c tools/sdk-lifecycle.sha256; fi",
+    "check": "pnpm check:lifecycle && pnpm -r check",
     "lint": "pnpm -r lint",
     "format": "pnpm -r format",
     "circular": "pnpm -r circular"

@@ -331,7 +331,7 @@ describe("the layer", () => {
       )).pipe(Effect.provideService(Persistence.Persistence, service))
     )
     expect(Exit.isFailure(failed) && Cause.squash(failed.cause)).toMatchObject({
-      message: "A persisted collection with a lock needs an id"
+      message: "A persisted sync with a lock requires a nonempty id"
     })
   })
 
