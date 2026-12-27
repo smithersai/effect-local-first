@@ -10,6 +10,7 @@ run_cmd do
     ``LocalFirst.Fence.live_order, ``LocalFirst.Journal.reached_survives_stop,
     ``LocalFirst.Journal.monotone_resume, ``LocalFirst.Journal.stopped_before_target,
     ``LocalFirst.Migration.indices_in_bounds, ``LocalFirst.Migration.visits_each_step,
+    ``LocalFirst.Migration.indices_length, ``LocalFirst.Migration.indices_at,
     ``LocalFirst.Redaction.message_noninterference, ``LocalFirst.Redaction.label_valid_or_fallback]
   for claim in claims do
     for dependency in ← collectAxioms claim do

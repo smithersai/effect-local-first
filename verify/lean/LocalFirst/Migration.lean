@@ -19,4 +19,15 @@ theorem visits_each_step (first start target version : Nat)
   simp only [indices, List.mem_map, List.mem_range]
   exact ⟨version - start, by omega, by omega⟩
 
+theorem indices_length (first start target : Nat) :
+    (indices first start target).length = target - start := by
+  simp [indices]
+
+/-- A valid forward migration takes consecutive functions in their original order. -/
+theorem indices_at (first start target offset : Nat) (valid : first ≤ start)
+    (step : offset < (indices first start target).length) :
+    (indices first start target)[offset] = start - first + offset := by
+  simp [indices]
+  omega
+
 end LocalFirst.Migration

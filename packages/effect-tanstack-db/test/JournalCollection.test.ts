@@ -432,11 +432,16 @@ describe("JournalCollection", () => {
         yield* collection.preload
         const waiting = yield* collection.insert(note("a", 1))
         yield* Queue.end(source.queue)
-        yield* Effect.sleep(10)
+        const stopped = yield* Effect.flip(collection.reached(7)).pipe(Effect.timeout(2_000))
+        expect(stopped.reason).toBe("ended")
         yield* Deferred.succeed(answer, 7)
         const first = stoppedReason(yield* Effect.exit(waiting.persisted).pipe(Effect.timeout(2_000)))
         const later = yield* collection.insert(note("b", 2))
-        return [first, stoppedReason(yield* Effect.exit(later.persisted).pipe(Effect.timeout(2_000)))]
+        const second = stoppedReason(yield* Effect.exit(later.persisted).pipe(Effect.timeout(2_000)))
+        expect(yield* collection.toArray).toEqual([])
+        expect(yield* collection.pendingWrites("a")).toEqual([])
+        expect(yield* collection.pendingWrites("b")).toEqual([])
+        return [first, second]
       })))
       expect(reasons).toEqual(["ended", "ended"])
     })
