@@ -1,3 +1,4 @@
+import LocalFirst.DeliveryLaws
 import LocalFirst.Fence
 import LocalFirst.Journal
 import LocalFirst.Migration
