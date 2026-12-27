@@ -92,6 +92,25 @@ describe("the real source", () => {
     }
   })
 
+  test("a caller abort before headers closes the connection and fails without a status", async () => {
+    const path = `/headers-held?request=${crypto.randomUUID()}`
+    const caller = new AbortController()
+    const fiber = Effect.runFork(
+      Effect.flip(ShapeSource.fetchSource.request(`${origin}${path}`, { signal: caller.signal }))
+    )
+    try {
+      await expect.poll(() => receivedRequests.has(path)).toBe(true)
+      caller.abort()
+      await expect.poll(() => closedRequests.has(path)).toBe(true)
+      const error = await Effect.runPromise(Fiber.join(fiber))
+      expect(error).toBeInstanceOf(ShapeSource.RequestFailed)
+      expect(error.status).toBeUndefined()
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(fiber))
+      heldResponses.get(path)?.()
+    }
+  })
+
   test("interrupting its Effect before headers closes the server connection", async () => {
     const path = `/headers-held?request=${crypto.randomUUID()}`
     const fiber = Effect.runFork(ShapeSource.fetchSource.request(`${origin}${path}`, {}))

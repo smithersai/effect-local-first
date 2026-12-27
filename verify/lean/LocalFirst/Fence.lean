@@ -35,4 +35,14 @@ theorem live_order (ops : List Nat) (h : 0 ∉ ops) : observe true ops = ops := 
     have tail : 0 ∉ rest := fun mem => h (List.mem_cons_of_mem _ mem)
     simp [observe, ne, ih tail]
 
+/-- An eviction-free prefix is forwarded in order. The suffix runs behind the closed fence. -/
+theorem live_prefix_then_evict (ops rest : List Nat) (h : 0 ∉ ops) :
+    observe true (ops ++ (0 :: rest)) = ops ++ observe false rest := by
+  induction ops with
+  | nil => simp [observe]
+  | cons op tail ih =>
+    have ne : op ≠ 0 := fun eq => h (eq ▸ List.mem_cons_self)
+    have tail_ne : 0 ∉ tail := fun mem => h (List.mem_cons_of_mem _ mem)
+    simp [observe, ne, ih tail_ne]
+
 end LocalFirst.Fence

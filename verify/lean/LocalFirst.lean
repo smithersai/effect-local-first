@@ -7,7 +7,8 @@ import Lean
 open Lean in
 run_cmd do
   let claims := #[``LocalFirst.Fence.after_evict, ``LocalFirst.Fence.closed_only_acknowledges,
-    ``LocalFirst.Fence.live_order, ``LocalFirst.Journal.reached_survives_stop,
+    ``LocalFirst.Fence.live_order, ``LocalFirst.Fence.live_prefix_then_evict,
+    ``LocalFirst.Journal.reached_survives_stop,
     ``LocalFirst.Journal.monotone_resume, ``LocalFirst.Journal.stopped_before_target,
     ``LocalFirst.Migration.indices_in_bounds, ``LocalFirst.Migration.visits_each_step,
     ``LocalFirst.Migration.indices_length, ``LocalFirst.Migration.indices_at,
