@@ -168,7 +168,7 @@ const indexing = { autoIndex: "eager", defaultIndexType: BasicIndex } as const
  * `Persistence.restoreMs`. Without a database (`Persistence.memory`, or one
  * that couldn't open), the rows stay in memory.
  *
- * With `Persistence`'s `lock`, the sync source stores what it syncs in one
+ * With `Persistence`'s `lock`, provide a stable collection `id`. The sync source stores what it syncs in one
  * program only: the one holding lock `persisted-sync:<id>`, which it
  * waits for and never steals. Every other program sharing the database runs
  * its source watching: nothing it syncs is stored or shown, so its rows come
@@ -212,7 +212,9 @@ export function make<A extends object, K extends Key, U extends UtilsRecord = Ut
     // on-demand sync.
     const elect = lock === undefined
       ? undefined
-      : yield* elected(options.sync, lock, `persisted-sync:${options.id}`, options.id!, Elections.of(service))
+      : options.id === undefined
+      ? yield* Effect.die(new Error("A persisted collection with a lock needs an id"))
+      : yield* elected(options.sync, lock, `persisted-sync:${options.id}`, options.id, Elections.of(service))
     const sync = elect === undefined ? wholeTransactions(options.sync) : elect.sync
     // Network-first with no wait: restored rows show at once, and the readiness of the restore is observable.
     return yield* timedRestore(

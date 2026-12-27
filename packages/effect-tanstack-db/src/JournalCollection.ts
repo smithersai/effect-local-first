@@ -31,7 +31,8 @@
  * batch it committed, `initialSync` completes with the first, and `reached`
  * with the first at or past a cursor. Each speaks of the run of the source's
  * stream going on, and fails with a {@link JournalStopped} when that run stops
- * first.
+ * first. These cursors track accepted batches. A pending optimistic write can
+ * delay their visibility until it settles. Use `awaitRow` to wait for a row.
  *
  * @since 0.4.0
  */
@@ -142,7 +143,7 @@ export interface Journal<A extends object, K extends Key> extends Collection<A, 
 /**
  * A collection of the rows `source` projects, checked by `schema`, cleaned up
  * and unsubscribed from `source` when the scope closes. A source whose stream
- * dies before its first batch fails `preload` with `LoadFailed`.
+ * ends or dies before its first batch fails `preload` with `LoadFailed`.
  *
  * @category constructors
  * @since 0.4.0
@@ -242,7 +243,10 @@ export const make = <A extends object, K extends Key>(options: {
                 markReady()
                 advance(on, batch.through)
               })).pipe(
-                Effect.andThen(Effect.sync(() => stop(on, "ended"))),
+                Effect.andThen(Effect.sync(() => {
+                  stop(on, "ended")
+                  if (on.applied === undefined) markError(on.stopped)
+                })),
                 Effect.catchDefect((defect) =>
                   Effect.sync(() => {
                     stop(on, "failed")
@@ -265,6 +269,8 @@ export const make = <A extends object, K extends Key>(options: {
       onUpdate: handler as never,
       onDelete: handler as never
     })
+    // Without a first subscription there is no sync cleanup to release cursor waiters.
+    yield* Effect.addFinalizer(() => Effect.sync(() => stop(current, "closed")))
     return {
       ...collection,
       committed: Effect.sync(() => current.applied),

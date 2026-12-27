@@ -15,7 +15,7 @@ older one stored to its own before anything reads it.
 
 ## Install
 
-This release uses the TanStack patches in the [workspace setup](../../README.md). Apply the matching patches in the consuming workspace before using persistence, incremental live queries, or the outbox.
+This release uses the TanStack patches in the [workspace setup](https://github.com/smithersai/effect-local-first/blob/main/README.md). Apply the matching patches in the consuming workspace before using persistence, incremental live queries, or the outbox.
 
 `@smthrs/effect-tanstack-db` is not on npm yet. Run `npm view @smthrs/effect-tanstack-db version`: a version number means the first release has shipped and the dependencies below install as written. Until then, build the tarball from a checkout of this repository with `pnpm install --frozen-lockfile`, `pnpm build` and `node tools/packed-consumer.mjs artifacts`, and depend on `artifacts/smthrs-effect-tanstack-db-0.1.0.tgz` by path.
 
@@ -64,8 +64,9 @@ console.log(await Effect.runPromise(program)) // []
 ```
 
 When the scope closes, the collection and the live query are cleaned up.
-[`examples/quickstart.ts`](examples/quickstart.ts) is a fuller version that runs
-with `node examples/quickstart.ts`.
+The [full quickstart](https://github.com/smithersai/effect-local-first/blob/main/packages/effect-tanstack-db/examples/quickstart.ts)
+runs from this package's directory in a repository checkout with
+`node examples/quickstart.ts`.
 
 ## Learn more
 

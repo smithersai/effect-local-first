@@ -251,9 +251,22 @@ export const layer = <D extends Database>(options: Options<D>): Layer.Layer<Pers
   Layer.effect(
     Persistence,
     Effect.gen(function*() {
+      // Register before opening. An interrupt can close the scope before the host returns a database.
+      let closed = false
+      let acquired: D | undefined
+      yield* Effect.addFinalizer(() =>
+        Effect.tryPromise(async () => {
+          closed = true
+          await acquired?.close?.()
+        }).pipe(Effect.ignore)
+      )
       const opened = yield* Effect.option(
         Effect.tryPromise({
-          try: async () => options.open(),
+          try: async () => {
+            acquired = await options.open()
+            if (closed) await acquired.close?.()
+            return acquired
+          },
           catch: (cause) => new PersistenceUnavailable({ cause })
         }).pipe(
           Effect.tapError((error) =>
@@ -277,11 +290,6 @@ export const layer = <D extends Database>(options: Options<D>): Layer.Layer<Pers
       const registry = options.registry === undefined ? {} : { registry: options.registry }
       if (Option.isNone(opened)) return Persistence.of({ persistence: Option.none(), ...registry })
       const database = opened.value
-      yield* Effect.addFinalizer(() =>
-        Effect.tryPromise(async () => {
-          await database.close?.()
-        }).pipe(Effect.ignore)
-      )
       const coordinator = options.coordinator?.()
       if (coordinator?.dispose) yield* Effect.addFinalizer(() => Effect.sync(() => coordinator.dispose!()))
       return Persistence.of({

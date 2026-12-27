@@ -1,5 +1,5 @@
 import { createBrowserWASQLitePersistence } from "@tanstack/browser-db-sqlite-persistence"
-import { Cause, Effect, Exit, Layer, Metric, Option, Schedule, Scope } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer, Metric, Option, Schedule, Scope } from "effect"
 import { ConnectionError, SqlError } from "effect/sql/SqlError"
 import { describe, expect, test } from "vitest"
 import { Collection, Persistence } from "../src/index.ts"
@@ -290,6 +290,51 @@ describe("without a database", () => {
 })
 
 describe("the layer", () => {
+  test("closes a database that arrives after interruption without waiting for open", async () => {
+    let start!: () => void
+    let finish!: (database: Persistence.Database) => void
+    let close!: () => void
+    const started = new Promise<void>((resolve) => void (start = resolve))
+    const opening = new Promise<Persistence.Database>((resolve) => void (finish = resolve))
+    const closed = new Promise<void>((resolve) => void (close = resolve))
+    let closes = 0
+    const layer = Persistence.layer({
+      open: () => {
+        start()
+        return opening
+      },
+      make: () => {
+        throw new Error("an interrupted build should not use the database")
+      }
+    })
+    const fiber = Effect.runFork(Effect.scoped(Layer.build(layer)))
+    await started
+    await Effect.runPromise(Fiber.interrupt(fiber))
+    expect(closes).toBe(0)
+    finish({
+      close: () => {
+        closes++
+        close()
+      }
+    })
+    await closed
+    expect(closes).toBe(1)
+  }, 2_000)
+
+  test("requires an id before electing the writer for a persisted collection", async () => {
+    const service = Persistence.Persistence.of({ persistence: Option.some({} as never), lock: {} as never })
+    const failed = await Effect.runPromiseExit(
+      Effect.scoped(Collection.make(
+        Note,
+        { getKey: (row) => row.id, sync: { sync: () => undefined } },
+        { persist: { schemaVersion: 1 } }
+      )).pipe(Effect.provideService(Persistence.Persistence, service))
+    )
+    expect(Exit.isFailure(failed) && Cause.squash(failed.cause)).toMatchObject({
+      message: "A persisted collection with a lock needs an id"
+    })
+  })
+
   test("disposes the coordinator, then closes the database, when it closes; a close that fails is ignored", async () => {
     const closed: Array<string> = []
     const path = databaseFile()

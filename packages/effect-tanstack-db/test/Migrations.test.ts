@@ -606,7 +606,15 @@ describe("apply", () => {
               })
               : sql.execute(statement, params)
         }
-        const exit = await Effect.runPromiseExit(Migrations.apply(registry, failing).pipe(Effect.provide(ownMetrics())))
+        const metrics = ownMetrics()
+        const recorded = () =>
+          Effect.runPromise(
+            Metric.value(Metric.withAttributes(Migrations.rowsKept, { store: collection, reason: "defect" })).pipe(
+              Effect.provide(metrics)
+            )
+          )
+        const exit = await Effect.runPromiseExit(Migrations.apply(registry, failing).pipe(Effect.provide(metrics)))
+        expect((await recorded()).count).toBe(0)
         expect(Option.getOrUndefined(Exit.findErrorOption(exit))).toMatchObject({
           _tag: "MigrationFailed",
           collection,
@@ -615,13 +623,44 @@ describe("apply", () => {
         expect(await schemaVersion()).toEqual([{ schema_version: 1 }])
         expect(await kept()).toEqual([])
         expect(await storedRows(database, collection)).toEqual(before)
+        const retry = await Effect.runPromise(Migrations.apply(registry, sql).pipe(Effect.provide(metrics)))
+        expect(retry.collections[0]).toMatchObject({ migrated: 1, kept: 3 })
+        expect((await recorded()).count).toBe(1)
       } finally {
         database.close()
       }
-      expect((await applyOn(path, registry)).collections[0]).toMatchObject({ migrated: 1, kept: 3 })
       expect(await readLocal(path, store)).toEqual([migrated])
       expect((await keptRows(path)).map(({ reason }) => reason)).toEqual(["defect", "invalid", "key"])
     })
+  })
+
+  test("a failed retirement counts the archived rows only after a successful retry", async () => {
+    const path = databaseFile()
+    const collection = id("retired")
+    await writeLocal(path, notesAt(collection, 1), [v1("a", 1), v1("b", 2)])
+    await applyOn(path, Migrations.registry({ stores: [notesAt(collection, 1)] }))
+    const registry = Migrations.registry({
+      stores: [],
+      retired: [Migrations.retired({ id: collection, kind: "local", version: 1 })]
+    })
+    const database = sqlite(path)
+    try {
+      const sql = Migrations.promiseSql(database)
+      const rejected: Migrations.Sql = {
+        execute: (statement, params) =>
+          statement === "COMMIT" ? Effect.fail(new Error("commit failed")) : sql.execute(statement, params)
+      }
+      const count = Metric.value(Metric.withAttributes(Migrations.rowsKept, { store: collection, reason: "retired" }))
+      const check = Effect.gen(function*() {
+        expect((yield* Effect.flip(Migrations.apply(registry, rejected))).collection).toBe(collection)
+        expect((yield* count).count).toBe(0)
+        yield* Migrations.apply(registry, sql)
+        expect((yield* count).count).toBe(2)
+      })
+      await Effect.runPromise(check.pipe(Effect.provide(ownMetrics())))
+    } finally {
+      database.close()
+    }
   })
 
   test("a store that discards deletes and counts the rows that don't migrate instead of keeping them", async () => {

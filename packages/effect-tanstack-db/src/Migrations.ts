@@ -767,6 +767,8 @@ const bringLocal = (sql: Sql, store: Local<any, any>, stored: StoredCollection) 
       const rowVersion = (latest?.latest_row_version ?? 0) + 1
       const at = yield* Clock.currentTimeMillis
       let migrated = 0
+      // Report counts only after COMMIT. A rolled-back attempt can run again.
+      const reasons = new Map<string, number>()
       let keptRows = 0
       let dropped = 0
       for (const { forward, row } of outcomes) {
@@ -784,7 +786,7 @@ const bringLocal = (sql: Sql, store: Local<any, any>, stored: StoredCollection) 
           keptRows++
           yield* appendKept(sql, id, from, row, forward.reason, at)
         }
-        yield* Metric.update(Metric.withAttributes(rowsKept, { store: store.id, reason: forward.reason }), 1)
+        reasons.set(forward.reason, (reasons.get(forward.reason) ?? 0) + 1)
         // The persistence notices a key leaving its expected set; remove it there first.
         yield* sql.execute("DELETE FROM collection_expected_keys WHERE collection_id = ? AND key = ?", [id, row.key])
         yield* sql.execute(`DELETE FROM ${table} WHERE key = ?`, [row.key])
@@ -799,11 +801,21 @@ const bringLocal = (sql: Sql, store: Local<any, any>, stored: StoredCollection) 
         store.schemaVersion,
         id
       ])
-      return report({ ...stored, schema_version: from }, store, known ? "migrated" : "reset", {
+      const result = report({ ...stored, schema_version: from }, store, known ? "migrated" : "reset", {
         migrated,
         kept: keptRows,
         dropped
       })
+      return { reasons, result }
+    })
+  ).pipe(
+    Effect.flatMap((outcome) => {
+      if (!("reasons" in outcome)) return Effect.succeed(outcome)
+      return Effect.forEach(
+        outcome.reasons,
+        ([reason, count]) => Metric.update(Metric.withAttributes(rowsKept, { store: store.id, reason }), count),
+        { discard: true }
+      ).pipe(Effect.as(outcome.result))
     })
   )
 
@@ -819,12 +831,15 @@ const retire = (sql: Sql, store: Retired, stored: StoredCollection) =>
       const at = yield* Clock.currentTimeMillis
       for (const row of rows) {
         yield* appendKept(sql, id, stored.schema_version, row, "retired", at)
-        yield* Metric.update(Metric.withAttributes(rowsKept, { store: store.id, reason: "retired" }), 1)
         yield* sql.execute("DELETE FROM collection_expected_keys WHERE collection_id = ? AND key = ?", [id, row.key])
         yield* sql.execute(`DELETE FROM ${table} WHERE key = ?`, [row.key])
       }
       return report(stored, store, "retired", { migrated: 0, kept: rows.length, dropped: 0 })
     })
+  ).pipe(
+    Effect.tap(({ kept }) =>
+      Metric.update(Metric.withAttributes(rowsKept, { store: store.id, reason: "retired" }), kept)
+    )
   )
 
 const bring = (sql: Sql, registry: Registry, stored: StoredCollection) => {

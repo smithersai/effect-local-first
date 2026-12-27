@@ -105,8 +105,9 @@ without `up-to-date` until the next batch. A read of the sync metadata inside a
 transaction hands the core what the transaction holds so far, so the read sees
 its own writes.
 
-With `Persistence`'s `lock`, one program of those sharing the database stores
-what the collection's source syncs: the one holding lock
+When using a database with `Persistence`'s `lock`, pass a stable collection
+`id`. A missing id fails at creation. Only one program stores what the
+collection's source syncs. It holds the lock
 `persisted-sync:<id>`, which a program waits for and never steals. Every other
 program runs its source watching: what it writes, empties or commits is
 dropped, and it gets no sync metadata, so it neither reads nor stores resume
@@ -270,10 +271,14 @@ writes submit through `source.submit` and settle once the collection has
 committed a batch whose `through` cursor is at least the cursor `submit`
 returned. A submission that interrupts itself rolls back that write and
 reports the interruption through `persisted`. Later writes can still settle.
-A source stream that dies before its first batch fails `preload` with
+A source stream that ends or dies before its first batch fails `preload` with
 `Collection.LoadFailed`.
 
 ### `JournalCollection.Journal<A, K>`
+
+These cursors track the batches TanStack DB has accepted. A pending optimistic
+write can delay row visibility until it settles. To read a specific row once
+it appears, use `collection.awaitRow(predicate, timeout)`.
 
 ```ts
 interface Journal<A extends object, K extends Key> extends Collection<A, K> {

@@ -383,6 +383,59 @@ describe("JournalCollection", () => {
       }
     )
 
+    test.each(["pending", "answered"])("closes a %s submit before sync has started", async (stage) => {
+      await Effect.runPromise(Effect.gen(function*() {
+        const started = yield* Deferred.make<void>()
+        const scope = yield* Scope.make()
+        const collection = yield* Scope.provide(
+          journal(Stream.never, () =>
+            Deferred.succeed(started, void 0).pipe(
+              Effect.andThen(stage === "pending" ? Effect.never : Effect.succeed(1))
+            )),
+          scope
+        )
+        const write = yield* collection.insert(note("a", 1))
+        yield* Deferred.await(started)
+        yield* Scope.close(scope, Exit.void)
+        const settled = yield* Effect.exit(write.persisted).pipe(Effect.timeout(2_000))
+        expect(stoppedReason(settled)).toBe("closed")
+      }))
+    })
+
+    test("fails preload and initialSync when the stream ends before its first batch", async () => {
+      await run(Effect.gen(function*() {
+        const collection = yield* journal(Stream.empty, () => Effect.never)
+        expect((yield* Effect.flip(collection.preload).pipe(Effect.timeout(2_000)))._tag).toBe("LoadFailed")
+        expect((yield* Effect.flip(collection.initialSync)).reason).toBe("ended")
+      }))
+    })
+
+    test("a pending write can delay row visibility after the journal accepts a batch", async () => {
+      await run(Effect.gen(function*() {
+        const local = projection()
+        const gate = yield* Deferred.make<void>()
+        const collection = yield* notes(
+          local,
+          (changes) => Deferred.await(gate).pipe(Effect.andThen(accepting(local)(changes)))
+        )
+        yield* collection.preload
+        const pending = yield* collection.insert(note("pending", 1))
+        const cursor = local.commit([{ type: "insert", value: note("other", 2) }])
+        yield* collection.reached(cursor)
+        expect(yield* collection.committed).toBe(cursor)
+        expect(yield* collection.get("other")).toEqual(Option.none())
+        yield* Deferred.succeed(gate, undefined)
+        yield* pending.persisted
+        expect((yield* collection.awaitRow((row) => row.id === "other", 2_000)).n).toBe(2)
+      }))
+    })
+
+    test("closing before the first subscription releases initialSync waiters", async () => {
+      const collection = await run(notes(projection()))
+      const stopped = await Effect.runPromise(Effect.flip(collection.initialSync).pipe(Effect.timeout(2_000)))
+      expect(stopped.reason).toBe("closed")
+    })
+
     test("H1: closing the scope interrupts an in-flight submit and rolls its write back", async () => {
       const result = await Effect.runPromise(Effect.gen(function*() {
         const started = yield* Deferred.make<void>()

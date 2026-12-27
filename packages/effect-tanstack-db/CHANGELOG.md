@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- A database that opens after its layer is interrupted closes on arrival.
+- Closing an idle journal now releases cursor waiters. A journal that ends
+  before its first batch reports a load failure.
+- A persisted collection using a writer lock requires an explicit id.
+- Rolled-back migrations no longer inflate the retained row count.
 - The outbox calls a mutation only after it claims the write. Withdrawn
   writes, writes sent by another leader and sealed writes now skip the
   callback. A synchronous throw is logged as a defect and rolls back the
