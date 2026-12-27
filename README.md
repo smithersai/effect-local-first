@@ -6,6 +6,22 @@ Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm lint`, `pnpm circular`
 
 The TanStack patches under patches/ implement incremental query publication, pending transaction recovery, and SQLite batching. Consuming pnpm workspaces must copy the matching patch files and patchedDependencies entries into their own root.
 
+## VibeLang examples
+
+The [open todos example](packages/effect-tanstack-db/examples/openTodos.vibe) uses a schema and an Effect block to insert two rows, complete one and observe the live query. The [TypeScript quickstart](packages/effect-tanstack-db/examples/quickstart.ts) performs the same steps. Both leave `Ship it` open and report `MutationRefused:insert` for the duplicate key.
+
+The [Electric replay example](packages/effect-electric/examples/shapeReplay.vibe) assigns one transaction ID to a nonempty batch of changes. It waits for that transaction before reading the rows. The [TypeScript test](packages/effect-electric/test/ShapeReplay.test.ts) supplies an offline shape source.
+
+After installing from the workspace root, run both examples through their TypeScript tests.
+
+```sh
+pnpm check
+pnpm --dir packages/effect-tanstack-db exec vitest run --coverage.enabled=false test/Examples.test.ts
+pnpm --dir packages/effect-electric exec vitest run --coverage.enabled=false test/ShapeReplay.test.ts
+```
+
+Keep the compiler, runtime and Vite plugin at 0.0.16 for Effect 4.2.1. Give each example a distinct filename stem because `.vibe` and `.ts` both emit `.js`. Only the development examples need VibeLang. Run `pnpm build` and `node tools/packed-consumer.mjs` to verify the ESM and CommonJS packages from JavaScript and stock TypeScript.
+
 ## Use from a coding agent
 
 [`skills/effect-local-first/SKILL.md`](skills/effect-local-first/SKILL.md) teaches a coding agent to write Effect code against both packages: the install check, the quickstart with its output, the rules for scopes, mutations and live queries, the typed errors, and a map of every module. Install it into Claude Code, Codex, Cursor or any agent the [skills CLI](https://github.com/vercel-labs/skills) supports:

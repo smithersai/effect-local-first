@@ -46,6 +46,32 @@ try {
   install(minimal, { ...peers, [db]: dependencies[db] })
   run(process.execPath, ["--input-type=module", "-e", 'import { Collection } from "@smthrs/effect-tanstack-db"; if (typeof Collection.local !== "function") throw Error("Missing collection")'], minimal)
   install(consumer, dependencies)
+  // Resolve the declarations through the installed export map, with no VibeLang tooling in the consumer.
+  const typedConsumer = `
+    import { SyncPolicy } from "@smthrs/effect-electric"
+    import { Collection } from "@smthrs/effect-tanstack-db"
+    import { Schema } from "effect"
+
+    const delay: number | undefined = SyncPolicy.retryAfterMs("2", 0)
+    // @ts-expect-error Retry-After is an HTTP header, not an already parsed duration.
+    SyncPolicy.retryAfterMs(2, 0)
+    Collection.local({
+      id: "todos",
+      schema: Schema.Struct({ id: Schema.String }),
+      getKey: row => {
+        // @ts-expect-error The schema provides only an id.
+        row.title
+        return row.id
+      }
+    })
+  `
+  const inputs = ["consumer.mts", "consumer.cts"]
+  for (const file of inputs) writeFileSync(join(consumer, file), typedConsumer)
+  run(process.execPath, [
+    join(root, "node_modules/typescript/bin/tsc"),
+    "--strict", "--module", "NodeNext", "--target", "ES2022", "--noEmit", ...inputs
+  ], consumer)
+
   const checks = [
     "const fs = await load(\"node:fs\");",
     "const path = await load(\"node:path\");",

@@ -205,8 +205,8 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
       vibelang:
-        specifier: 0.0.13
-        version: 0.0.13(effect@4.2.1)(typescript@6.0.3)
+        specifier: 0.0.16
+        version: 0.0.16(effect@4.2.1)(typescript@6.0.3)
 
   packages/effect-electric:
     dependencies:
@@ -290,11 +290,14 @@ importers:
         specifier: 8.76.0
         version: 8.76.0(eslint@10.17.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3)
       vibelang:
-        specifier: 0.0.13
-        version: 0.0.13(effect@4.2.1)(typescript@6.0.3)
+        specifier: 0.0.16
+        version: 0.0.16(effect@4.2.1)(typescript@6.0.3)
+      vibelang-runtime:
+        specifier: 0.0.16
+        version: 0.0.16(@effect/sql-pg@4.2.1(effect@4.2.1))(effect@4.2.1)
       vibelang-vite:
-        specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(effect@4.2.1)(typescript@6.0.3))(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))
+        specifier: 0.0.16
+        version: 0.0.16(vibelang@0.0.16(effect@4.2.1)(typescript@6.0.3))(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))
       vitest:
         specifier: 5.0.0
         version: 5.0.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/coverage-v8@5.0.0)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))
@@ -368,11 +371,14 @@ importers:
         specifier: 8.76.0
         version: 8.76.0(eslint@10.17.0(supports-color@7.2.0))(supports-color@7.2.0)(typescript@6.0.3)
       vibelang:
-        specifier: 0.0.13
-        version: 0.0.13(effect@4.2.1)(typescript@6.0.3)
+        specifier: 0.0.16
+        version: 0.0.16(effect@4.2.1)(typescript@6.0.3)
+      vibelang-runtime:
+        specifier: 0.0.16
+        version: 0.0.16(@effect/sql-pg@4.2.1(effect@4.2.1))(effect@4.2.1)
       vibelang-vite:
-        specifier: 0.0.13
-        version: 0.0.13(vibelang@0.0.13(effect@4.2.1)(typescript@6.0.3))(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))
+        specifier: 0.0.16
+        version: 0.0.16(vibelang@0.0.16(effect@4.2.1)(typescript@6.0.3))(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))
       vitest:
         specifier: 5.0.0
         version: 5.0.0(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(@vitest/coverage-v8@5.0.0)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1))
@@ -651,6 +657,21 @@ packages:
     resolution: {integrity: sha512-SwFstyrQc+m6UCr+jzv+noaBksdSaEVfv1eRzdpa1tGgsgFgbLo0i/ITBMMai/cIkQ3M8X56LjiNoknjFzQrFQ==}
     cpu: [x64]
     os: [win32]
+
+  '@effect/ai-anthropic@4.1.6':
+    resolution: {integrity: sha512-hYccGaacJhol7C3d4jk/9QoBMgJEXBOHk8OmOonkFA9aA1/6sgWMM2oC0Zy8c4V4rhqrbsKnJap3lGxKC2n90A==}
+    peerDependencies:
+      effect: 4.2.1
+
+  '@effect/ai-openai-compat@4.1.6':
+    resolution: {integrity: sha512-vvPPwk1WknhyRtmKZmdrMYcswra172199fuh1kqe4C1m/9L0fYpVUHLnxyzhpiDblPUZuY1YbUk+XCRxX74YyA==}
+    peerDependencies:
+      effect: 4.2.1
+
+  '@effect/ai-openai@4.1.6':
+    resolution: {integrity: sha512-KpkHNXqwayQRjPD7G6QeUyg+VallG2vp1fdX0tIS+NosKetqWOHAtQDKAis653qh/sno3hL17vjTu4RBshQLiw==}
+    peerDependencies:
+      effect: 4.2.1
 
   '@effect/language-service@0.87.5':
     resolution: {integrity: sha512-np/zJgk71/PyHxtoqyUKLYcpQhoRBI+L6+1Z0ILk35JSQ/lvXzwlwOwddYZLDkeC4bdF2ukKekqKlla/F88R5w==}
@@ -1207,13 +1228,13 @@ packages:
     peerDependencies:
       effect: 4.2.1
 
-  '@smthrs/cli-win32-arm64@0.0.13':
-    resolution: {integrity: sha512-ECPl7VZY2EG30DLJ5W31qcT22Wf0tcY2R8X0a+pTniTl+1H3BxYJSR63NklEeb5UezyTwxK8eHI0wFyr4slZhQ==}
+  '@smthrs/cli-win32-arm64@0.0.16':
+    resolution: {integrity: sha512-pD/JAKqgQZaz9ygQF2E0pYGr7PbVyuIwRSvT+Sp3FqxRuKSk1dnum4I/TtvxIE/1kB7RNRliHVMX3Y8mmiHFcw==}
     cpu: [arm64]
     os: [win32]
 
-  '@smthrs/cli-win32-x64@0.0.13':
-    resolution: {integrity: sha512-vk6fauH6w54OKelfPjHaeuhMH1YqZdzjq4zNkRL851u2GU5rgUNvuhyHmh1EmJmKpAMjtYDa/ED8jJZNIsOxBA==}
+  '@smthrs/cli-win32-x64@0.0.16':
+    resolution: {integrity: sha512-0yXigUwgS0udreZDcJyNeqfEVWioUEksvZyNK5DdLCb5fsinJNKFsvRrBy0ZNBa5yHvca9suzYAcUB+QvwzfZg==}
     cpu: [x64]
     os: [win32]
 
@@ -3628,35 +3649,54 @@ packages:
   vfile@6.0.3:
     resolution: {integrity: sha512-KzIbH/9tXat2u30jf+smMwFCsno4wHVdNmzFyL+T/L3UGqqk6JKfVqOFOZEpZSHADH1k40ab6NUIXZq422ov3Q==}
 
-  vibelang-darwin-arm64@0.0.13:
-    resolution: {integrity: sha512-lcr3SA2ENh9fIoOr4DYKAEkJu/cY19xncJ4H2J85s6pqJ32RjPK91tUy3RjqCW1KsGUS8klYnOql6GUC8T9GUg==}
+  vibelang-darwin-arm64@0.0.16:
+    resolution: {integrity: sha512-oFLIWzqQrJpqmbasUS14IqOyBjvawnQDwhCSuiKAYG2PScK4KgpJZHckhay2/926lTtdsGRHQ7iA39mr57x7vQ==}
     cpu: [arm64]
     os: [darwin]
 
-  vibelang-darwin-x64@0.0.13:
-    resolution: {integrity: sha512-yknZpAMN/fAvEUunn8rEI+sMHY0qdI/qPHdv76goP+CyoGe3vavQr5M/3JHdSoOT/QYiOFne6p06MG8oqooQfg==}
+  vibelang-darwin-x64@0.0.16:
+    resolution: {integrity: sha512-S4n+XP2ocyzXC45oBOzCSOBXwtzO04p6u6mjiVG8dPn5B7LzCCm67+YqqaxrkX7hGKJzBUnz0DjNGvAerZalYw==}
     cpu: [x64]
     os: [darwin]
 
-  vibelang-linux-arm64@0.0.13:
-    resolution: {integrity: sha512-iQNP1xq9E1oAKlvGq1wr5UzjsMLnzaP8nQ8gzKK8RXHRsr9C5wAPXrRFcCO9n6Pl25ASYhAGyYovb3wJVaS9sw==}
+  vibelang-linux-arm64@0.0.16:
+    resolution: {integrity: sha512-uFA8v784e8y/5fOy+cEEwJ2tohrSr/AG1li3bkgr2t+HkCQ+C9taDEyYhC3f5cezZciElg7+SdAI8/qAmJA8ug==}
     cpu: [arm64]
     os: [linux]
 
-  vibelang-linux-x64@0.0.13:
-    resolution: {integrity: sha512-PqO0bAm2QrsWkySwF2v2XtzGiXYaYYyTwqBT3NMagk9HNSCLGC0Q9k0zBBQtg9Bk9xpiYLI0PlGYue0ocXZmsQ==}
+  vibelang-linux-x64@0.0.16:
+    resolution: {integrity: sha512-iKSdRaU0ieWSJJ0DD4/P4CNx0CO5m6xxJ6FTE3MkCGrvXa+2U3GsTW7fT1ZKh3+aznWAQnbklqKb1Yi+FY1Luw==}
     cpu: [x64]
     os: [linux]
 
-  vibelang-vite@0.0.13:
-    resolution: {integrity: sha512-fzpk3UCY0zHr+wsUcaa38KZbFJ/58ug7+K/oYY3L/hR0IKH7FuubkxmhQ4Pr8Iwf3PzPxi1+N31RWNsr932rPQ==}
+  vibelang-runtime@0.0.16:
+    resolution: {integrity: sha512-Vqo9btdlJBGgCbuXVdqcVEog5WHU00Fo/Xi2lp9oMpuJdl176UaB6VXMHYA5n8fXf9pk336EMHHIdDwmHq4vOQ==}
+    engines: {bun: '>=1.4', node: ^22.22.3 || >=24.11.1}
+    peerDependencies:
+      '@effect/platform-browser': ^4.1.0
+      '@effect/platform-bun': ^4.1.0
+      '@effect/platform-node': ^4.1.0
+      '@effect/sql-pg': ^4.1.0
+      effect: 4.2.1
+    peerDependenciesMeta:
+      '@effect/platform-browser':
+        optional: true
+      '@effect/platform-bun':
+        optional: true
+      '@effect/platform-node':
+        optional: true
+      '@effect/sql-pg':
+        optional: true
+
+  vibelang-vite@0.0.16:
+    resolution: {integrity: sha512-kPwhhjy5tKIGUhNxd+Zdg+QMi0yWKsUXIFInhmYxID4C7YFWlU9//6PiGprgI1vvKQzRM5OK0viBXs2MXmDuHA==}
     engines: {node: ^22.22.3 || >=24.11.1}
     peerDependencies:
-      vibelang: 0.0.13
+      vibelang: 0.0.16
       vite: '>=7 <9'
 
-  vibelang@0.0.13:
-    resolution: {integrity: sha512-i2Dtk7i6nuMxj8Rc0Nj+w6IspmPxYnb7ySMN5IMaL8OVNo+pLjYvYidwNiXVlnDbmI8hN+hbCCn4y7LyB6ALAA==}
+  vibelang@0.0.16:
+    resolution: {integrity: sha512-1sY1nLeNsPCk9X0FbCSBWNTfvC4UT70y1u4LlHy2puV84V0gG3BvizH0X1Te3y+S5zqISr2dxyaQKeUIb6Ig+A==}
     engines: {node: ^22.22.3 || >=24.11.1}
     hasBin: true
     peerDependencies:
@@ -4001,6 +4041,18 @@ snapshots:
 
   '@dprint/win32-x64@0.67.1':
     optional: true
+
+  '@effect/ai-anthropic@4.1.6(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
+
+  '@effect/ai-openai-compat@4.1.6(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
+
+  '@effect/ai-openai@4.1.6(effect@4.2.1)':
+    dependencies:
+      effect: 4.2.1
 
   '@effect/language-service@0.87.5': {}
 
@@ -4404,10 +4456,10 @@ snapshots:
       '@smthrs/canonical': 1.0.0-rc.28(effect@4.2.1)
       effect: 4.2.1
 
-  '@smthrs/cli-win32-arm64@0.0.13':
+  '@smthrs/cli-win32-arm64@0.0.16':
     optional: true
 
-  '@smthrs/cli-win32-x64@0.0.13':
+  '@smthrs/cli-win32-x64@0.0.16':
     optional: true
 
   '@smthrs/control@1.0.0-rc.28(@effect/sql-pg@4.2.1(effect@4.2.1))(@effect/sql-sqlite-node@4.1.1(effect@4.2.1))(@opentelemetry/api-logs@0.222.0)(@opentelemetry/api@1.9.1)(@opentelemetry/resources@2.11.0(@opentelemetry/api@1.9.1))(@opentelemetry/semantic-conventions@1.45.0)(effect@4.2.1)(supports-color@7.2.0)(vitest@5.0.0)':
@@ -7717,37 +7769,48 @@ snapshots:
       '@types/unist': 3.0.3
       vfile-message: 4.0.4
 
-  vibelang-darwin-arm64@0.0.13:
+  vibelang-darwin-arm64@0.0.16:
     optional: true
 
-  vibelang-darwin-x64@0.0.13:
+  vibelang-darwin-x64@0.0.16:
     optional: true
 
-  vibelang-linux-arm64@0.0.13:
+  vibelang-linux-arm64@0.0.16:
     optional: true
 
-  vibelang-linux-x64@0.0.13:
+  vibelang-linux-x64@0.0.16:
     optional: true
 
-  vibelang-vite@0.0.13(vibelang@0.0.13(effect@4.2.1)(typescript@6.0.3))(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1)):
+  vibelang-runtime@0.0.16(@effect/sql-pg@4.2.1(effect@4.2.1))(effect@4.2.1):
+    dependencies:
+      '@effect/ai-anthropic': 4.1.6(effect@4.2.1)
+      '@effect/ai-openai': 4.1.6(effect@4.2.1)
+      '@effect/ai-openai-compat': 4.1.6(effect@4.2.1)
+      '@jitl/quickjs-singlefile-browser-release-sync': 0.32.0
+      effect: 4.2.1
+      quickjs-emscripten-core: 0.32.0
+    optionalDependencies:
+      '@effect/sql-pg': 4.2.1(effect@4.2.1)
+
+  vibelang-vite@0.0.16(vibelang@0.0.16(effect@4.2.1)(typescript@6.0.3))(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
       magic-string: 1.4.3
-      vibelang: 0.0.13(effect@4.2.1)(typescript@6.0.3)
+      vibelang: 0.0.16(effect@4.2.1)(typescript@6.0.3)
       vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1)
 
-  vibelang@0.0.13(effect@4.2.1)(typescript@6.0.3):
+  vibelang@0.0.16(effect@4.2.1)(typescript@6.0.3):
     dependencies:
       dprint: 0.64.3
       effect: 4.2.1
     optionalDependencies:
-      '@smthrs/cli-win32-arm64': 0.0.13
-      '@smthrs/cli-win32-x64': 0.0.13
+      '@smthrs/cli-win32-arm64': 0.0.16
+      '@smthrs/cli-win32-x64': 0.0.16
       typescript: 6.0.3
-      vibelang-darwin-arm64: 0.0.13
-      vibelang-darwin-x64: 0.0.13
-      vibelang-linux-arm64: 0.0.13
-      vibelang-linux-x64: 0.0.13
+      vibelang-darwin-arm64: 0.0.16
+      vibelang-darwin-x64: 0.0.16
+      vibelang-linux-arm64: 0.0.16
+      vibelang-linux-x64: 0.0.16
 
   vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.2)(yaml@2.9.1):
     dependencies:

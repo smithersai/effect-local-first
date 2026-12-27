@@ -1,0 +1,42 @@
+import { ElectricCollection } from "../src/index.ts"
+
+schema Note {
+  id: string
+  text: string
+}
+
+type Change = {
+  operation: ElectricCollection.Delivered<Note>["operation"]
+  value: Note
+}
+
+const batch = (txid: number, changes: ReadonlyArray<Change>) =>
+  changes.map(({ operation, value }) => ({
+    key: `"notes"/"${value.id}"`,
+    value,
+    headers: { operation, txids: [txid] }
+  }))
+
+export type Batch = ReturnType<typeof batch>
+
+/**
+ * Supply a ShapeSource that takes one queued batch per request. The initial insert uses
+ * transaction 1. Pass a fresh transaction ID for each later batch so the wait observes that batch.
+ */
+export effect function openReplay(id: string, batches: Queue.Queue<Batch>, initial: Note) {
+  const notes = try ElectricCollection.make<Note>({
+    id,
+    schema: Note,
+    getKey: (row) => row.id,
+    shape: { url: "https://electric.test/v1/shape", params: { table: id } }
+  })
+  try Queue.offer(batches, batch(1, [{ operation: "insert", value: initial }]))
+  try notes.preload
+
+  // Give every change the same transaction id and read only once Electric has delivered it.
+  return effect (txid: number, ...changes: [Change, ...Array<Change>]) => {
+    try Queue.offer(batches, batch(txid, changes))
+    try notes.awaitTxId(txid, "3 seconds")
+    return (try notes.toArray).map(({ id, text }) => [id, text]).sort()
+  }
+}

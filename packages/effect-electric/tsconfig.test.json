@@ -2,11 +2,14 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "rootDir": ".",
+    "allowArbitraryExtensions": true,
+    "rootDirs": [".", "build/vibe"],
     "noEmit": true,
     "declaration": false,
     "declarationMap": false,
     "composite": false,
     "resolveJsonModule": true
   },
+  "vibe": { "sidecarDir": "build/vibe" },
   "include": ["src/**/*", "test/**/*", "examples/**/*"]
 }

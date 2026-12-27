@@ -1,0 +1,38 @@
+// See test/Examples.test.ts for the TypeScript caller that runs this Effect and checks its result.
+import { Collection, LiveQuery, Query } from "@smthrs/effect-tanstack-db"
+import { Effect, Stream } from "effect"
+
+schema Todo {
+  readonly id: string
+  readonly title: string
+  readonly done: boolean
+}
+
+export const program = Effect.scoped(effect {
+  const todos = try Collection.local({ id: "todos", schema: Todo, getKey: (todo) => todo.id })
+  const open = try LiveQuery.make((q) =>
+    q
+      .from({ todo: todos.tanstack })
+      .where(({ todo }) => Query.eq(todo.done, false))
+      .orderBy(({ todo }) => todo.title)
+      .select(({ todo }) => ({ id: todo.id, title: todo.title }))
+  )
+  try open.preload
+  try todos.insert([
+    { id: "1", title: "Write the docs", done: false },
+    { id: "2", title: "Ship it", done: false }
+  ])
+  const before = (try open.toArray).map(({ title }) => title)
+  try todos.update("1", (todo) => {
+    todo.done = true
+  })
+  const after = (try open.toArray).map(({ title }) => title)
+  const streamed = try Stream.runHead(open.rows)
+  const duplicate = try Effect.flip(todos.insert({ id: "2", title: "Ship it again", done: false }))
+  return {
+    before,
+    after,
+    streamed: streamed._tag === "Some" ? streamed.value.map(({ title }) => title) : [],
+    duplicate: `${duplicate._tag}:${duplicate.operation}`
+  }
+})

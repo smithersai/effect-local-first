@@ -32,9 +32,15 @@ Install the library with its matching peer dependencies.
 }
 ```
 
-Add `@tanstack/offline-transactions` 1.1.3 to use `Outbox`, and a host's
-persistence package, such as `@tanstack/browser-db-sqlite-persistence`
-0.2.36, to use `Persistence`. The package imports no Node built-in and takes
+For `Outbox`, install `@tanstack/offline-transactions@1.1.3`. TypeScript also
+resolves its types through the root export when checking declarations. If
+you only need the types, install it as a development dependency and include
+its matching workspace patch. JavaScript callers that use only collections
+can omit it.
+
+For `Persistence`, add a host persistence package such as
+`@tanstack/browser-db-sqlite-persistence` 0.2.36.
+The package imports no Node built-in and takes
 every host capability as an argument, so it runs in a browser, a Worker, Node
 and Bun.
 

@@ -21,7 +21,9 @@ This release uses the TanStack patches in the [workspace setup](../../README.md)
 `@smthrs/effect-electric` is not on npm yet. Run `npm view @smthrs/effect-electric version`: a version number means the first release has shipped and the dependencies below install as written. Until then, build both tarballs from a checkout of this repository with `pnpm install --frozen-lockfile`, `pnpm build` and `node tools/packed-consumer.mjs artifacts`, and depend on `artifacts/smthrs-effect-electric-0.1.0.tgz` and `artifacts/smthrs-effect-tanstack-db-0.1.0.tgz` by path.
 
 Install the library with its matching peer dependencies. It depends on
-`@smthrs/effect-tanstack-db`, which comes with it.
+`@smthrs/effect-tanstack-db`, which comes with it. For strict TypeScript
+declaration checks, also install `@tanstack/offline-transactions@1.1.3`
+and its matching workspace patch. See the [installation guide](../effect-tanstack-db/README.md#install) for details.
 
 ```json
 {

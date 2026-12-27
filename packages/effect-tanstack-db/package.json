@@ -86,8 +86,9 @@
     "madge": "8.0.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.76.0",
-    "vibelang": "0.0.13",
-    "vibelang-vite": "0.0.13",
+    "vibelang": "0.0.16",
+    "vibelang-runtime": "0.0.16",
+    "vibelang-vite": "0.0.16",
     "vitest": "5.0.0",
     "@smthrs/fuzz": "1.0.0-rc.28",
     "@smthrs/targets": "1.0.0-rc.28"
