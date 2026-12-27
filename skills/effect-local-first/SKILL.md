@@ -20,7 +20,7 @@ Check the registry first:
 npm view @smthrs/effect-tanstack-db version
 ```
 
-If that prints a version, add the package and its peers at these supported versions: `effect` 4.1.1 || ^4.2.1, `@tanstack/db` 0.15.1 and `@tanstack/db-sqlite-persistence-core` 0.4.11. Add `@tanstack/offline-transactions` 1.1.3 only when you use `Outbox`.
+If that prints a version, add the package and its peers at these supported versions: `effect` 4.1.1 || ^4.2.1, `@tanstack/db` 0.15.1 and `@tanstack/db-sqlite-persistence-core` 0.4.11. Add `@tanstack/offline-transactions` 1.1.3 for `Outbox` or when type-checking its declarations. Electric also needs `@electric-sql/client` 1.5.28 and `@tanstack/electric-db-collection` 0.6.2.
 
 If it fails with `E404`, the first release has not shipped. Build the packages from a checkout instead:
 
@@ -32,7 +32,18 @@ node tools/packed-consumer.mjs artifacts
 
 This writes `artifacts/smthrs-effect-tanstack-db-0.1.0.tgz` and `artifacts/smthrs-effect-electric-0.1.0.tgz` after installing both in a clean consumer. Depend on a tarball by path.
 
-Either way, the consuming pnpm workspace must copy the `@tanstack` patch files from `patches/` and their `patchedDependencies` entries from `pnpm-workspace.yaml`. Persistence, incremental live queries and the outbox depend on those patches. Node 26.4 or newer.
+When installing both tarballs, use the same override as `tools/packed-consumer.mjs` so Electric resolves the local TanStack DB build. Replace the example path with the absolute file URL of your tarball in the consumer’s `pnpm-workspace.yaml`.
+
+```yaml
+overrides:
+  "@smthrs/effect-electric>@smthrs/effect-tanstack-db": "file:///absolute/path/to/artifacts/smthrs-effect-tanstack-db-0.1.0.tgz"
+```
+
+Use Node 26.4 or newer. For either installation route, copy the matching patch files from `patches/` and their `patchedDependencies` entries from `pnpm-workspace.yaml` into the consuming workspace. pnpm rejects unused patches.
+
+- Always include `@tanstack/db` and `@tanstack/db-sqlite-persistence-core`.
+- Include `@tanstack/offline-transactions` only if installed.
+- Include `@tanstack/browser-db-sqlite-persistence` only if installed at 0.2.36.
 
 ## A collection, a live query and typed errors
 

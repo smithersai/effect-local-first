@@ -7,7 +7,7 @@ const depsDriftCheck = CiJob.make("effect-tanstack-drift-check", {
   steps: [
     {
       name: "check-pinned-and-latest-versions",
-      run: "node -e 'const fs = process.getBuiltinModule(\"node:fs\"); const db = JSON.parse(fs.readFileSync(\"packages/effect-tanstack-db/package.json\", \"utf8\")); const el = JSON.parse(fs.readFileSync(\"packages/effect-electric/package.json\", \"utf8\")); console.log(\"Pinned effect:\", db.peerDependencies?.effect, \"@tanstack/db:\", db.peerDependencies?.[\"@tanstack/db\"], \"@tanstack/offline-transactions:\", db.peerDependencies?.[\"@tanstack/offline-transactions\"], \"@electric-sql/client:\", el.peerDependencies?.[\"@electric-sql/client\"]);' && npm view effect dist-tags --json || true && npm view @tanstack/db dist-tags --json || true"
+      run: "node --test tools/check-dependency-drift.test.mjs && node tools/check-dependency-drift.mjs"
     }
   ]
 })

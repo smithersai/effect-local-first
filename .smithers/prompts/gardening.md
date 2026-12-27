@@ -9,7 +9,7 @@ Run a thorough, maintainer-grade daily gardening pass on `smithersai/effect-loca
 
 ## 2. Unblocked Open Issues & Pull Requests
 - Triage open PRs and issues; close resolved items with exact commit SHAs.
-- Track upstream drift for `effect` (`4.1.1`), `@tanstack/db` (`0.15.1` + 5 pnpm patches), `@tanstack/offline-transactions` (`1.1.3`), `@electric-sql/client` (`1.5.28`), `vibelang` (`0.0.13`), and `@smthrs/*` (`1.0.0-rc.23`), testing whether patches still apply cleanly or can be retired on newer releases.
+- Compare upstream releases of `effect`, `@tanstack/db`, `@tanstack/offline-transactions`, `@electric-sql/client`, `vibelang` and `@smthrs/*` against the manifests, overrides and resolved versions in `pnpm-lock.yaml`. Check whether each patch listed in `pnpm-workspace.yaml` still applies or can be retired.
 
 ## 3. Strict Docs & API Parity
 - Keep root `README.md`, `packages/effect-tanstack-db/{README.md,docs/README.md,docs/api.md}` (all 7 root namespaces including `JournalCollection`), and `packages/effect-electric/docs/api.md` (`ShapeSource`, `applied`, `currentApplied`, `onValidatedResponse`, `cacheNamespace`, `rowAccess`) strictly synchronized with exported source symbols.

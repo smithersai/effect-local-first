@@ -18,16 +18,34 @@ try {
     dependencies[manifest.name] = pathToFileURL(join(destination, manifest.name.replace("@", "").replace("/", "-") + "-" + manifest.version + ".tgz")).href
   }
   const packageManager = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).packageManager
-  writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "packed-consumer", private: true, packageManager, dependencies }))
-  const workspace = (() => {
-    const config = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8")
-    const patches = config.split("patchedDependencies:\n")[1].split("\n").filter((p) => p.includes("@tanstack/") && !p.includes("browser-db-sqlite-persistence@"))
-    cpSync(join(root, "patches"), join(consumer, "patches"), { recursive: true })
-    const tarball = JSON.stringify(dependencies["@smthrs/effect-tanstack-db"])
-    return "packages: []\noverrides:\n  \"@smthrs/effect-electric>@smthrs/effect-tanstack-db\": " + tarball + "\npatchedDependencies:\n" + patches.join("\n") + "\n"
-  })()
-  writeFileSync(join(consumer, "pnpm-workspace.yaml"), workspace)
-  run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"], consumer)
+  const db = "@smthrs/effect-tanstack-db"
+  const offline = "@tanstack/offline-transactions"
+  const config = readFileSync(join(root, "pnpm-workspace.yaml"), "utf8")
+  const entries = config.split("patchedDependencies:\n")[1].split("\n")
+  const install = (directory, deps) => {
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, "package.json"), JSON.stringify({ name: "packed-consumer", private: true, packageManager, dependencies: deps }))
+    const patches = entries.filter((line) => Object.keys(deps).some((name) =>
+      name.startsWith("@tanstack/") && line.includes(JSON.stringify(name + "@" + deps[name]) + ":")
+    ))
+    for (const name of ["@tanstack/db", "@tanstack/db-sqlite-persistence-core", offline]) {
+      if (deps[name] && !patches.some((line) => line.includes(name + "@"))) throw Error(`Missing patch for ${name}@${deps[name]}`)
+    }
+    cpSync(join(root, "patches"), join(directory, "patches"), { recursive: true })
+    const override = deps["@smthrs/effect-electric"]
+      ? 'overrides:\n  "@smthrs/effect-electric>@smthrs/effect-tanstack-db": ' + JSON.stringify(deps[db]) + "\n"
+      : ""
+    const workspace = "packages: []\n" + override + "patchedDependencies:\n" + patches.join("\n") + "\n"
+    writeFileSync(join(directory, "pnpm-workspace.yaml"), workspace)
+    run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"], directory)
+  }
+  // Exercise the minimal consumer before any optional dependencies are installed.
+  const minimal = join(consumer, "minimal")
+  const peers = JSON.parse(readFileSync("packages/effect-tanstack-db/package.json", "utf8")).peerDependencies
+  delete peers[offline]
+  install(minimal, { ...peers, [db]: dependencies[db] })
+  run(process.execPath, ["--input-type=module", "-e", 'import { Collection } from "@smthrs/effect-tanstack-db"; if (typeof Collection.local !== "function") throw Error("Missing collection")'], minimal)
+  install(consumer, dependencies)
   const checks = [
     "const fs = await load(\"node:fs\");",
     "const path = await load(\"node:path\");",
