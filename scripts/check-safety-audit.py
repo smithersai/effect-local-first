@@ -20,9 +20,12 @@ def main():
     lines = (ROOT / "SAFETY.md").read_text().splitlines()
     if HEADER not in lines or not sources:
         sys.exit("Missing audit table or production sources")
+    start = lines.index(HEADER)
+    if lines[start + 1:start + 2] != ["| --- | --- | --- | --- |"]:
+        sys.exit("Expected four-column separator after the audit header")
     entries = set()
     errors = []
-    for line in lines[lines.index(HEADER) + 2:]:
+    for line in lines[start + 2:]:
         if not line:
             continue
         match = ROW.fullmatch(line)
@@ -30,6 +33,8 @@ def main():
             errors.append(f"Malformed audit entry: {line}")
             continue
         source, digest, tier, evidence = match.groups()
+        if not evidence.strip():
+            errors.append(f"Empty review rationale: {source}")
         if source in entries:
             errors.append(f"Duplicate audit: {source}")
         entries.add(source)
