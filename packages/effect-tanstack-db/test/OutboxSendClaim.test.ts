@@ -50,6 +50,7 @@ const start = (
       leader: options.leader ?? singleLeader,
       online: options.online ?? Outbox.Online.always(),
       ...(options.principal === undefined ? {} : { principal: options.principal }),
+      telemetryNames: ["save"],
       mutations: { save: mutation }
     }))
     const outbox = Context.get(context, Outbox.Outbox)
@@ -94,9 +95,10 @@ test("a synchronous mutation throw is a final, logged defect and the next write 
   expect(logs).toContainEqual(expect.objectContaining({
     message: ["outbox write failed"],
     level: "Error",
-    annotations: { name: "save", outcome: "defect", "error.type": "OutboxRetry" }
+    annotations: { name: "save", outcome: "defect", "error.type": "Error" }
   }))
   expect(JSON.stringify(logs)).not.toContain(defect.message)
+  expect(JSON.stringify(logs)).not.toContain(defect.name)
 })
 
 test("a withdrawn write can reach the send claim without invoking its mutation callback", async () => {

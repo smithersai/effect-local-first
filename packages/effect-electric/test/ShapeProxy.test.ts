@@ -1,8 +1,16 @@
 import { PgClient } from "@effect/sql-pg"
 import { isChangeMessage, ShapeStream } from "@electric-sql/client"
 import { TestSchemas } from "@smthrs/database"
-import { ConfigProvider, Effect, Fiber, Layer, Logger, Metric, Redacted, References, Tracer } from "effect"
-import { FetchHttpClient, HttpEffect, HttpServerRequest } from "effect/http"
+import { ConfigProvider, Effect, Exit, Fiber, Layer, Logger, Metric, Redacted, References, Tracer } from "effect"
+import {
+  FetchHttpClient,
+  Headers as HttpHeaders,
+  HttpClient,
+  HttpClientError,
+  HttpEffect,
+  HttpServerRequest,
+  HttpServerResponse
+} from "effect/http"
 import { SqlClient } from "effect/sql"
 import { inspect } from "node:util"
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest"
@@ -71,7 +79,12 @@ type Fault =
 /** The proxy with `options`, recording every log line, span, count and upstream URL. */
 const harness = (
   options: Partial<ShapeProxy.Options<HttpServerRequest.HttpServerRequest>> = {},
-  hostInit?: RequestInit
+  host: {
+    readonly init?: RequestInit
+    readonly traceHeaders?: boolean
+    readonly readOnlyEnd?: boolean
+    readonly upstream?: HttpClient.HttpClient
+  } = {}
 ) => {
   const upstream: Array<URL> = []
   const upstreamHeaders: Array<Headers> = []
@@ -92,7 +105,7 @@ const harness = (
       case "empty":
         return new Response(null, { status: fault.status, headers: { "retry-after": "5" } })
       case "down":
-        throw new TypeError("fetch failed")
+        throw new TypeError("fetch failed: TRANSPORT_SENTINEL")
       case "hold":
         held++
         return new Promise<Response>((_, reject) => {
@@ -164,6 +177,7 @@ const harness = (
   const tracer = Tracer.make({
     span(spanOptions) {
       const span = new Tracer.NativeSpan(spanOptions)
+      if (host.readOnlyEnd) Object.defineProperty(span, "end", { value: span.end, writable: false })
       spans.push(span)
       return span
     }
@@ -173,7 +187,10 @@ const harness = (
   })
   const program = ShapeProxy.make({ url: ELECTRIC_URL, shape: { table: "items" }, ...options }).pipe(
     // The host's own fetch options, set below the proxy as a host's layer would: the proxy keeps them.
-    hostInit === undefined ? (self) => self : Effect.provideService(FetchHttpClient.RequestInit, hostInit),
+    host.init === undefined ? (self) => self : Effect.provideService(FetchHttpClient.RequestInit, host.init),
+    host.upstream === undefined ? (self) => self : Effect.provideService(ShapeProxy.Upstream, host.upstream),
+    host.traceHeaders ? Effect.provideService(HttpClient.TracerHeaderFilter, () => true) : (self) => self,
+    Effect.updateService(HttpHeaders.CurrentRedactedNames, (names) => [...names, "x-host-private"]),
     Effect.provide(Layer.mergeAll(FetchHttpClient.layer, Logger.layer([recorder]))),
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provideService(Tracer.Tracer, tracer),
@@ -186,6 +203,14 @@ const harness = (
     upstreamInits,
     logs,
     spans,
+    /** Include the span exit, where transport and status errors can carry the request. */
+    telemetry: () =>
+      inspect([spans, logs], { depth: 12, breakLength: Infinity }) +
+      JSON.stringify(
+        spans.map((span) => [[...span.attributes], span.events, span.status]),
+        (_, value: unknown) => typeof value === "bigint" ? String(value) : value
+      ) +
+      JSON.stringify(logs),
     held: () => held,
     /** How many upstream bodies the proxy cancelled. */
     cancelled: () => cancelled,
@@ -226,6 +251,14 @@ const harness = (
 }
 
 const until = (assertion: () => void) => vi.waitFor(assertion, { timeout: 5_000, interval: 10 })
+
+const spanExit = (span: Tracer.NativeSpan) => {
+  const { status } = span
+  if (status._tag !== "Ended") throw new Error(`span ${span.name} did not end`)
+  expect(status.startTime).toBe(span.startTime)
+  expect(status.endTime).toBeGreaterThanOrEqual(status.startTime)
+  return status.exit
+}
 
 describe("refusals: no Electric needed", () => {
   test.each(
@@ -540,6 +573,70 @@ describe("refusals: no Electric needed", () => {
   })
 
   test.each(["live_sse", "experimental_live_sse"])(
+    "a protected shape rejects %s, including duplicate and malformed opt-ins, before Electric",
+    async (flag) => {
+      for (const options of [{}, { cache: "no-store" as const }, { shape: Effect.succeed({ table: "items" }) }]) {
+        for (const query of [`${flag}=true`, `${flag}=true&${flag}=false`, `${flag}=`, `${flag}=1`]) {
+          const h = harness(options)
+          h.fault({ _tag: "answer", headers: {} })
+          const response = await h.request(`?offset=-1&live=true&${query}`)
+          expect(response.status).toBe(400)
+          expect(await response.text()).toBe("")
+          expect(response.headers.get("cache-control")).toBe("private, no-store")
+          expect(h.upstream).toEqual([])
+          expect(h.line()).toMatchObject({ level: "Warn", annotations: { status: 400, upstream: "proxy", bytes: 0 } })
+          expect(h.count(ShapeProxy.defaultMetric, { status: "400", live: "true" })).toBe(1)
+          expect(h.count(ShapeProxy.responses, { name: "electric.shape", statusClass: "4xx" })).toBe(1)
+          expect(h.span().attributes.get("http.response.status_code")).toBe(400)
+          expect(response.headers.get("x-request-id")).toBe(h.span().spanId)
+        }
+      }
+    }
+  )
+
+  test("one denied row requiring replay withholds the entire batch and its new cursor", async () => {
+    const h = harness({
+      rowAccess: {
+        keyColumns: ["id"],
+        allows: (value) => value["id"] === "allowed",
+        retryIfDenied: (value) => value["id"] === "denied"
+      }
+    })
+    const headers = {
+      "electric-offset": "OFFSET_SENTINEL",
+      "electric-handle": "HANDLE_SENTINEL",
+      "electric-cursor": "CURSOR_SENTINEL"
+    }
+    h.fault({
+      _tag: "answer",
+      headers,
+      body: JSON.stringify([
+        { value: { id: "allowed" } },
+        { value: { id: "denied", text: "ROW_SENTINEL" } }
+      ])
+    })
+    const response = await h.request("?offset=1_0&handle=original")
+    expect(response.status).toBe(503)
+    expect(response.headers.get("cache-control")).toBe("private, no-store")
+    expect(response.headers.get("retry-after")).toBe("1")
+    for (const key of Object.keys(headers)) expect(response.headers.get(key)).toBeNull()
+    expect(await response.text()).toBe("")
+    expect(h.logs).toHaveLength(1)
+    expect(h.line()?.annotations).toMatchObject({
+      status: 503,
+      upstream: "access",
+      outcome: "superseded",
+      reason: "replay_required",
+      correlationId: response.headers.get("x-request-id")
+    })
+    expect(h.count(ShapeProxy.defaultMetric, { status: "503", live: "false", reason: "replay_required" })).toBe(1)
+    expect(h.count(ShapeProxy.responses, { name: "electric.shape", statusClass: "5xx", reason: "replay_required" }))
+      .toBe(1)
+    expect(h.span().attributes.get("http.response.status_code")).toBe(503)
+    expect(h.telemetry()).not.toContain("SENTINEL")
+  })
+
+  test.each(["live_sse", "experimental_live_sse"])(
     "row access refuses every %s opt-in on a public shape using its first value",
     async (key) => {
       for (const value of ["true", "1", "", "TRUE", "true&" + key + "=false", "1&" + key + "=false"]) {
@@ -680,13 +777,19 @@ describe("refusals: no Electric needed", () => {
   )
 
   test("a defect deciding a shape answers 500 with one content-free record", async () => {
-    const h = harness({ shape: Effect.die(new Error("PRIVATE-DECISION-CONTENT")) })
+    const defect = new Error("PRIVATE-DECISION-CONTENT")
+    const h = harness({ shape: Effect.die(defect).pipe(Effect.withSpan("host.lookup", { kind: "client" })) })
     const response = await h.request("?offset=-1")
     expect(response.status).toBe(500)
     expect(h.upstream).toEqual([])
     expect(h.logs).toHaveLength(1)
     expect(h.line()?.annotations).toMatchObject({ status: 500, upstream: "access", statusClass: "5xx" })
     expect(JSON.stringify(h.logs)).not.toContain("PRIVATE-DECISION-CONTENT")
+    expect(spanExit(h.span())).toEqual(Exit.void)
+    const lookup = spanExit(h.spans.find(({ name }) => name === "host.lookup")!)
+    if (!Exit.isFailure(lookup)) throw new Error("expected a failed host lookup")
+    const reason = lookup.cause.reasons[0]
+    expect(reason?._tag === "Die" && reason.defect).toBe(defect)
     expect(h.count(ShapeProxy.responses, { name: "electric.shape", statusClass: "5xx" })).toBe(1)
   })
 
@@ -707,6 +810,67 @@ describe("refusals: no Electric needed", () => {
 })
 
 describe("faults: no Electric needed", () => {
+  test("a custom upstream defect reaches the caller but neither HTTP span", async () => {
+    const defect = new Error("DEFECT_SENTINEL")
+    const upstream = HttpClient.make(() => Effect.die(defect))
+    const h = harness({}, { upstream })
+    const exit = await Effect.runPromise(Fiber.await(h.fork("?offset=-1")))
+    if (!Exit.isFailure(exit)) throw new Error("expected a defect")
+    const reason = exit.cause.reasons[0]
+    expect(reason?._tag === "Die" && reason.defect).toBe(defect)
+    const client = h.spans.find(({ kind }) => kind === "client")!
+    for (const span of [client, h.span()]) {
+      const recorded = spanExit(span)
+      if (!Exit.isFailure(recorded)) throw new Error("expected a failed span")
+      expect(recorded.cause.reasons).toMatchObject([{ _tag: "Die", defect: "REDACTED" }])
+    }
+    expect(h.telemetry()).not.toContain("SENTINEL")
+  })
+
+  test("a nested client span omits its result while the transport keeps internal spans", async () => {
+    const upstream = HttpClient.make(() =>
+      Effect.gen(function*() {
+        const value = yield* Effect.succeed("SECRET_SENTINEL").pipe(Effect.withSpan("token", { kind: "client" }))
+        expect(value).toBe("SECRET_SENTINEL")
+        yield* Effect.succeed(2).pipe(Effect.withSpan("retries"))
+        return yield* Effect.fail(new Error("FAILURE_SENTINEL") as never)
+      })
+    )
+    const h = harness({}, { upstream })
+    expect((await h.request("?offset=-1")).status).toBe(502)
+    expect(spanExit(h.spans.find(({ name }) => name === "token")!)).toEqual(Exit.void)
+    expect(spanExit(h.spans.find(({ name }) => name === "retries")!)).toEqual(Exit.succeed(2))
+    expect(h.telemetry()).not.toContain("SENTINEL")
+  })
+
+  test("a custom HTTP error cannot turn an arbitrary reason tag into a trace label", async () => {
+    const upstream = HttpClient.make((request) => {
+      const reason = new HttpClientError.TransportError({ request })
+      Object.defineProperty(reason, "_tag", { value: "PRIVATE_SENTINEL" })
+      return Effect.fail(new HttpClientError.HttpClientError({ reason }))
+    })
+    const h = harness({}, { upstream })
+    expect((await h.request("?offset=-1")).status).toBe(502)
+    expect(spanExit(h.spans.find(({ kind }) => kind === "client")!)).toMatchObject({
+      _tag: "Failure",
+      cause: { reasons: [{ _tag: "Fail", error: "REDACTED" }] }
+    })
+    expect(h.telemetry()).not.toContain("SENTINEL")
+  })
+
+  test("a custom upstream failure without an HTTP reason still answers 502 without tracing the error", async () => {
+    // A JavaScript upstream can fail with an arbitrary value outside the HttpClientError contract.
+    const upstream = HttpClient.make(() => Effect.fail(new Error("FAILURE_SENTINEL") as never))
+    const h = harness({}, { upstream })
+    const response = await h.request("?offset=-1")
+    expect(response.status).toBe(502)
+    expect(spanExit(h.span())).toEqual(Exit.void)
+    const recorded = spanExit(h.spans.find(({ kind }) => kind === "client")!)
+    if (!Exit.isFailure(recorded)) throw new Error("expected a failed span")
+    expect(recorded.cause.reasons).toMatchObject([{ _tag: "Fail", error: "REDACTED" }])
+    expect(h.telemetry()).not.toContain("SENTINEL")
+  })
+
   test("502 when Electric can't be reached, recorded at Error", async () => {
     const h = harness()
     h.fault({ _tag: "down" })
@@ -766,6 +930,8 @@ describe("faults: no Electric needed", () => {
     await Effect.runPromise(Fiber.interrupt(fiber))
     expect(h.logs).toHaveLength(1)
     expect(h.line()).toMatchObject({ level: "Info", annotations: { status: 499, live: true, outcome: "aborted" } })
+    expect(Exit.hasInterrupts(spanExit(h.span()))).toBe(true)
+    expect(Exit.hasInterrupts(spanExit(h.spans.find(({ kind }) => kind === "client")!))).toBe(true)
   })
 
   test("a secret sent as a bearer token is in no URL, log line or span: only in the authorization header", async () => {
@@ -818,7 +984,7 @@ describe("faults: no Electric needed", () => {
   })
 
   test("the host's own fetch options are kept, except that a redirect is never followed", async () => {
-    const h = harness({}, { redirect: "follow", credentials: "omit", keepalive: true })
+    const h = harness({}, { init: { redirect: "follow", credentials: "omit", keepalive: true } })
     h.fault({ _tag: "down" })
     await h.request("?offset=-1")
     expect(h.upstreamInits[0]).toMatchObject({ redirect: "manual", credentials: "omit", keepalive: true })
@@ -904,25 +1070,6 @@ describe("caching: no Electric needed", () => {
 })
 
 describe.skipIf(!electricUp)("through Electric", () => {
-  test.each(["live_sse", "experimental_live_sse"])(
-    "a protected shape rejects %s, including duplicate and malformed opt-ins, before Electric",
-    async (flag) => {
-      for (const options of [{}, { cache: "no-store" as const }, { shape: Effect.succeed({ table: "items" }) }]) {
-        for (const query of [`${flag}=true`, `${flag}=true&${flag}=false`, `${flag}=`, `${flag}=1`]) {
-          const h = harness(options)
-          const response = await h.request(`?offset=-1&live=true&${query}`)
-          expect(response.status).toBe(400)
-          expect(await response.text()).toBe("")
-          expect(response.headers.get("cache-control")).toBe("private, no-store")
-          expect(h.upstream).toEqual([])
-          expect(h.line()).toMatchObject({ level: "Warn", annotations: { status: 400, upstream: "proxy", bytes: 0 } })
-          expect(h.count(ShapeProxy.defaultMetric, { status: "400", live: "true" })).toBe(1)
-          expect(h.span().attributes.get("http.response.status_code")).toBe(400)
-        }
-      }
-    }
-  )
-
   test("forwards only the protocol parameters, the first of each, with the host's shape, its columns, and credentials, sorted by name", async () => {
     const secret = "electric-secret-4b2d"
     const h = harness({
@@ -1495,15 +1642,24 @@ describe("row access fails closed: no Electric needed", () => {
     }
   )
 
-  test.each(["answered", "down"] as const)(
-    "the predicate and its values reach Electric and no span, error or log: Electric %s",
+  test.each([200, 409, "down"] as const)(
+    "the predicate and browser protocol values reach Electric and no span, error or log: Electric %s",
     async (outcome) => {
       const where = "\"owner\" = $1 and \"note\" <> 'WHERE_SENTINEL'"
       const h = harness({ shape: { table: "items", where, params: { "1": "PARAM_SENTINEL" } } })
-      h.fault(outcome === "down" ? { _tag: "down" } : { _tag: "answer", headers: {} })
-      const response = await h.request("?offset=-1")
-      expect(response.status).toBe(outcome === "down" ? 502 : 200)
-      await response.text()
+      h.fault(
+        outcome === "down" ? { _tag: "down" } : {
+          _tag: "answer",
+          status: outcome,
+          headers: { "electric-handle": "RESUME_SENTINEL" },
+          body: "BODY_SENTINEL"
+        }
+      )
+      const protocol = { offset: "OFFSET_SENTINEL", handle: "HANDLE_SENTINEL", cursor: "CURSOR_SENTINEL" }
+      const response = await h.request(`?${new URLSearchParams(protocol)}`)
+      expect(response.status).toBe(outcome === "down" ? 502 : outcome)
+      expect(await response.text()).toBe(outcome === "down" ? "" : "BODY_SENTINEL")
+      if (outcome !== "down") expect(response.headers.get("electric-handle")).toBe("RESUME_SENTINEL")
       await until(() => expect(h.logs).toHaveLength(1))
       expect(h.upstream).toHaveLength(1)
       expect(h.upstream[0]!.searchParams.get("where")).toBe(where)
@@ -1511,19 +1667,81 @@ describe("row access fails closed: no Electric needed", () => {
       const client = h.spans.find(({ kind }) => kind === "client")!
       expect(client.attributes.get("url.full")).toContain("where=REDACTED")
       expect(client.attributes.get("url.query")).toContain("params%5B1%5D=REDACTED")
-      // Everything a tracer or logger could export: attributes, events, and a failed call's error with its request.
-      const telemetry = inspect([h.spans, h.logs], { depth: 12, breakLength: Infinity }) +
-        JSON.stringify(
-          h.spans.map((span) => [[...span.attributes], span.events, span.status]),
-          (_, value: unknown) => typeof value === "bigint" ? String(value) : value
-        ) +
-        JSON.stringify(h.logs)
+      for (const [key, value] of Object.entries(protocol)) {
+        expect(h.upstream[0]!.searchParams.get(key)).toBe(value)
+        expect(client.attributes.get("url.full")).toContain(`${key}=REDACTED`)
+        expect(client.attributes.get("url.query")).toContain(`${key}=REDACTED`)
+      }
+      const telemetry = h.telemetry()
       expect(client.status._tag).toBe("Ended")
+      expect(spanExit(h.span())).toEqual(Exit.void)
+      if (outcome === 200) expect(spanExit(client)).toEqual(Exit.void)
+      else {
+        const error = outcome === 409 ? "StatusCodeError" : "TransportError"
+        expect(spanExit(client)).toMatchObject({ _tag: "Failure", cause: { reasons: [{ _tag: "Fail", error }] } })
+      }
+      if (outcome === 409) expect(client.attributes.get("error.type")).toBe("409")
       expect(telemetry).toContain("REDACTED")
+      expect(telemetry).not.toContain("SENTINEL")
       expect(telemetry).not.toContain("WHERE_SENTINEL")
       expect(telemetry).not.toContain("PARAM_SENTINEL")
+      for (const value of Object.values(protocol)) expect(telemetry).not.toContain(value)
     }
   )
+
+  test.each([false, true])("client headers respect host and proxy redaction with tracing=%s", async (traceHeaders) => {
+    const h = harness({ secret: Redacted.make("BEARER_SENTINEL"), secretAs: "bearer" }, { traceHeaders })
+    const headers = {
+      "electric-handle": "HANDLE_SENTINEL",
+      "electric-offset": "OFFSET_SENTINEL",
+      "electric-cursor": "CURSOR_SENTINEL",
+      etag: "ETAG_SENTINEL",
+      location: "/v1/shape?handle=HANDLE_SENTINEL",
+      "x-host-private": "HOST_SENTINEL",
+      "set-cookie": "session=COOKIE_SENTINEL"
+    }
+    h.fault({ _tag: "answer", headers })
+    const response = await h.request("?offset=-1")
+    await response.text()
+    await until(() => expect(h.logs).toHaveLength(1))
+    expect(h.upstreamHeaders[0]!.get("authorization")).toBe("Bearer BEARER_SENTINEL")
+    expect(response.headers.get("electric-handle")).toBe(headers["electric-handle"])
+    expect(response.headers.get("electric-offset")).toBe(headers["electric-offset"])
+    expect(response.headers.get("electric-cursor")).toBe(headers["electric-cursor"])
+    const client = h.spans.find(({ kind }) => kind === "client")!
+    const masked = traceHeaders ? "<redacted>" : undefined
+    expect(client.attributes.get("http.request.header.authorization")).toBe(masked)
+    for (const key of Object.keys(headers)) expect(client.attributes.get(`http.response.header.${key}`)).toBe(masked)
+    expect(client.attributes.get("http.request.header.x-request-id")).toBe(
+      traceHeaders ? response.headers.get("x-request-id") : undefined
+    )
+    expect(h.telemetry()).not.toContain("SENTINEL")
+  })
+
+  test("read-only span end methods keep attribution and leave host decisions' spans untouched", async () => {
+    const decision = HttpServerResponse.empty({ status: 204 })
+    const h = harness({
+      shape: Effect.succeed(decision).pipe(
+        Effect.withSpan("host.lookup", { kind: "client" }),
+        Effect.as({ table: "items" })
+      )
+    }, { readOnlyEnd: true })
+    h.fault({ _tag: "answer", headers: { "electric-handle": "RESUME_SENTINEL" } })
+    const response = await h.request("?offset=-1")
+    expect(await response.text()).toBe("[]")
+    await until(() => expect(h.logs).toHaveLength(1))
+    const server = h.span()
+    const lookup = h.spans.find(({ name }) => name === "host.lookup")!
+    const client = h.spans.find((span) => span.kind === "client" && span !== lookup)!
+    expect(spanExit(lookup)).toEqual(Exit.succeed(decision))
+    expect(spanExit(server)).toEqual(Exit.void)
+    expect(spanExit(client)).toEqual(Exit.void)
+    expect(client.traceId).toBe(server.traceId)
+    expect(client.parent).toMatchObject({ _tag: "Some", value: { spanId: server.spanId } })
+    expect(response.headers.get("x-request-id")).toBe(server.spanId)
+    expect(h.upstreamHeaders[0]!.get("x-request-id")).toBe(server.spanId)
+    expect(h.telemetry()).not.toContain("SENTINEL")
+  })
 })
 
 describe("config", () => {

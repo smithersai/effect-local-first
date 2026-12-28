@@ -47,3 +47,9 @@ export * as Migrations from "./Migrations.ts"
  * @since 0.4.0
  */
 export * as JournalCollection from "./JournalCollection.ts"
+
+/**
+ * @category tracing
+ * @since 0.4.0
+ */
+export * as Telemetry from "./Telemetry.ts"

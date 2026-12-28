@@ -33,8 +33,42 @@ import * as Option from "effect/Option"
 import { SqlError } from "effect/sql/SqlError"
 import * as Elections from "./internal/elections.ts"
 import { errorName } from "./internal/errorName.ts"
+import { errorCategory } from "./internal/telemetry.ts"
 import type { Registry } from "./Migrations.ts"
 import type { Lock } from "./Outbox.ts"
+
+const sqlReasons = new Set([
+  "ConnectionError",
+  "AuthenticationError",
+  "AuthorizationError",
+  "SqlSyntaxError",
+  "UniqueViolation",
+  "ConstraintError",
+  "DeadlockError",
+  "SerializationError",
+  "LockTimeoutError",
+  "StatementTimeoutError",
+  "UnknownError"
+])
+
+// Even an identifier-shaped name can be a device id. Keep one known browser diagnostic
+// and the SQL categories. A throwing host accessor must not break in-memory recovery.
+const openFailure = (cause: unknown) => {
+  try {
+    if (cause instanceof SqlError) {
+      const { _tag, cause: underlying } = cause.reason
+      const prepare = "@smthrs/platform-browser/PrepareFailed"
+      return {
+        error: "SqlError",
+        reason: sqlReasons.has(_tag) ? _tag : "UnknownError",
+        errorCode: errorName(underlying, []) === prepare ? prepare : errorCategory(underlying)
+      }
+    }
+  } catch {
+    return { error: "Error" }
+  }
+  return { error: errorCategory(cause) }
+}
 
 /**
  * The database could not be opened: no OPFS, no Web Worker, storage refused,
@@ -182,9 +216,8 @@ export const syncRoles = Metric.counter("persistence_sync_roles", {
 
 /**
  * Persisted collections whose rows couldn't be restored from the database, so
- * they start from what the network or the program gives them, by `collection`:
- * its kind, the id up to its first `:`, so an id that names a conversation, a
- * repository or a branch after the kind is counted by the kind alone.
+ * they start from what the network or the program gives them, by `collection`,
+ * the public kind selected by `Collection.TelemetryKinds`, or `unknown`.
  *
  * @category metrics
  * @since 0.3.0
@@ -273,15 +306,7 @@ export const layer = <D extends Database>(options: Options<D>): Layer.Layer<Pers
             Effect.all([
               Metric.update(unavailable, 1),
               Effect.logWarning("persistence unavailable").pipe(
-                Effect.annotateLogs({
-                  error: errorName(error, ["PersistenceUnavailable", "UnknownError"]),
-                  ...(error.cause instanceof SqlError ?
-                    {
-                      reason: error.cause.reason._tag,
-                      errorCode: errorName(error.cause.reason.cause, [])
-                    } :
-                    {})
-                })
+                Effect.annotateLogs(openFailure(error.cause))
               )
             ])
           )

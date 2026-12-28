@@ -3,6 +3,7 @@ import { Cause, Effect, Exit, Fiber, Option, Schema, Scope, Stream } from "effec
 import { describe, expect, test } from "vitest"
 import { Collection } from "../src/index.ts"
 import { release } from "../src/internal/readers.ts"
+import { errorCategory } from "../src/internal/telemetry.ts"
 import { id, Note, note, withLogs } from "./fixtures.ts"
 
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(program))
@@ -318,10 +319,12 @@ describe("make, over a sync adapter", () => {
 
   test("cleanup logs the collection kind and closes even for an unexpected rejection", async () => {
     for (const cause of [Object.assign(new Error("private message"), { name: "PrivateName" }), null]) {
-      const { logs } = await withLogs(release({
-        id: "notes:private-account:private-room",
-        cleanup: () => Promise.reject(cause)
-      }))
+      const { logs } = await withLogs(
+        release({
+          id: "notes:private-account:private-room",
+          cleanup: () => Promise.reject(cause)
+        }).pipe(Effect.provideService(Collection.TelemetryKinds, ["notes"]))
+      )
       expect(logs).toEqual([{
         message: ["collection cleanup failed"],
         level: "Warn",
@@ -330,7 +333,7 @@ describe("make, over a sync adapter", () => {
     }
   })
 
-  test("a sync cleanup error preserves an unsuffixed collection id and still closes its scope", async () => {
+  test("a sync cleanup error hides an unqualified collection id and still closes its scope", async () => {
     const { result, logs } = await withLogs(Effect.gen(function*() {
       const scope = yield* Scope.make()
       const collection = yield* Scope.provide(
@@ -341,11 +344,12 @@ describe("make, over a sync adapter", () => {
       yield* Scope.close(scope, Exit.void)
       return collection.id
     }))
+    expect(result).not.toBe("unknown")
     expect(logs).toEqual([
       {
         message: ["collection cleanup failed"],
         level: "Warn",
-        annotations: { collection: result, error: "SyncCleanupError" }
+        annotations: { collection: "unknown", error: "SyncCleanupError" }
       }
     ])
   })
@@ -456,4 +460,39 @@ describe("pending write receipts", () => {
       expect(yield* left.pendingWrites("left")).toEqual([])
     }))
   })
+})
+
+test("collection labels require a registered public kind and a qualified id", () => {
+  const longest = "n".repeat(32)
+  const invalid = ["", "x".repeat(33), "private name", "other:owner", "notes-123", "notes--other", "Owner"]
+  const label = (id: string) =>
+    Effect.runSync(
+      Collection.telemetryKind(id).pipe(
+        Effect.provideService(Collection.TelemetryKinds, ["notes", "issue-summaries", longest, ...invalid])
+      )
+    )
+  expect(Effect.runSync(Collection.telemetryKind("notes:owner"))).toBe("unknown")
+  expect(label("notes:owner:thread")).toBe("notes")
+  expect(label("issue-summaries:repo")).toBe("issue-summaries")
+  expect(label(`${longest}:owner`)).toBe(longest)
+  for (const value of ["notes", "notes:", "notest:owner", "owner:private", id("notes")]) {
+    expect(label(value)).toBe("unknown")
+  }
+  for (const value of invalid) expect(label(`${value}:owner`)).toBe("unknown")
+})
+
+test("collection error categories never evaluate application identifiers", () => {
+  const privateError = Object.defineProperty(new Error(), "name", {
+    get: () => {
+      throw new Error("private")
+    }
+  })
+  const opaque = Proxy.revocable({}, {})
+  opaque.revoke()
+  for (const value of [privateError, opaque.proxy, { _tag: "private@tenant" }, null]) {
+    expect(errorCategory(value)).toBe("Error")
+  }
+  expect(errorCategory(new TypeError("private"))).toBe("TypeError")
+  expect(errorCategory(new RangeError("private"))).toBe("RangeError")
+  expect(errorCategory(new SyntaxError("private"))).toBe("SyntaxError")
 })

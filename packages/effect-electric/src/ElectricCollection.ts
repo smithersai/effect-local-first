@@ -28,7 +28,7 @@
  */
 
 import { FetchError, isChangeMessage, type Row, type ShapeStreamOptions } from "@electric-sql/client"
-import { Collection, Persistence } from "@smthrs/effect-tanstack-db"
+import { Collection, Persistence, Telemetry } from "@smthrs/effect-tanstack-db"
 import { whenSyncAccepted, withAcceptedReceipt } from "@tanstack/db"
 import {
   electricCollectionOptions,
@@ -87,8 +87,7 @@ export class SyncFailed extends Data.TaggedError("SyncFailed")<{
 
 /**
  * Shapes Electric stopped (`SyncEvent` `Stopped`), by `collection`, the
- * collection's kind (its id up to the first `:`, so an id that names a
- * conversation or a repository after its kind is counted by the kind), and
+ * public kind selected by `Collection.TelemetryKinds` or `unknown`, and
  * `status`, the HTTP status Electric or a proxy answered, or `none`. Each is
  * also the log line `electric.shape.stopped` at Warn, with the same fields and
  * `error`, a fixed failure category.
@@ -306,10 +305,9 @@ export interface Options<A extends object, E, R> {
  * takes its offset, so `reconnect` sends the same request again and no row is
  * skipped.
  *
- * Each request records one span, `electric.shape.request`, with no row
- * content: the collection's id, whether it is live, the offset it asked from,
- * the status, and for a 2xx the shape's handle and offset, the body's bytes,
- * whether the batch was whole and, if it was, how many rows it changes.
+ * Each `electric.shape.request` span records the public collection kind,
+ * request phase, live flag and response status. Batch diagnostics include
+ * bytes, completeness and row count. Ids, URLs and resume values stay out.
  *
  * @category constructors
  * @since 0.1.0
@@ -363,7 +361,7 @@ export function make<A extends Row<unknown>, E = never, R = never>(
         Effect.raceFirst(Effect.sleep(duration), woken.await).pipe(Effect.as(Duration.zero))
       )
     )
-    const kind = options.id.split(":", 1)[0]!
+    const kind = yield* Collection.telemetryKind(options.id)
     const source = yield* ShapeSource
     const succeeded = (response: Response) =>
       publish({ _tag: "Succeeded" }).pipe(
@@ -412,10 +410,7 @@ export function make<A extends Row<unknown>, E = never, R = never>(
         // A body that breaks off failed on the network.
         const body = yield* Effect.tryPromise({ try: () => response.arrayBuffer(), catch: () => new RequestFailed({}) })
         const rows = rowsIn(new TextDecoder().decode(body))
-        // Content-free: Electric's handle and offset, and counts.
         yield* Effect.annotateCurrentSpan({
-          "electric.shape.handle": response.headers.get("electric-handle"),
-          "electric.shape.offset": response.headers.get("electric-offset"),
           "electric.shape.bytes": body.byteLength,
           "electric.shape.complete": rows !== undefined,
           ...(rows === undefined ? {} : { "electric.shape.rows": rows })
@@ -424,12 +419,16 @@ export function make<A extends Row<unknown>, E = never, R = never>(
         accepted = { handle: response.headers.get("electric-handle"), offset: response.headers.get("electric-offset") }
         yield* succeeded(response)
         return new Response(body, response)
-      }).pipe(Effect.withSpan("electric.shape.request", {
+      }).pipe(Telemetry.withSpan("electric.shape.request", {
         kind: "client",
         attributes: {
-          "electric.collection": options.id,
+          "electric.collection": kind,
           "electric.shape.live": url.searchParams.get("live") === "true",
-          "electric.shape.request_offset": url.searchParams.get("offset")
+          "electric.shape.phase": url.searchParams.get("live") === "true"
+            ? "live"
+            : url.searchParams.get("offset") === "-1"
+            ? "first"
+            : "catch-up"
         }
       }))
 
@@ -460,7 +459,9 @@ export function make<A extends Row<unknown>, E = never, R = never>(
             : Effect.void
         ),
         Effect.catch((failure) =>
-          failure.status === undefined
+          // Only synthesize an HTTP error response for a valid error status. Preserve malformed source failures.
+          failure.status === undefined || !Number.isInteger(failure.status) || failure.status < 400 ||
+            failure.status > 599
             ? Effect.fail(failure)
             : Effect.succeed(new Response(null, { status: failure.status }))
         ),
@@ -724,7 +725,7 @@ export function make<A extends Row<unknown>, E = never, R = never>(
       // The session ends first, its requests aborted; then the rows and the resume state go, and a new session, whose
       // start closes the old one's fence, syncs from the start (`offset=-1`) once its `ShapeSource` answers.
       evictSession(controls)
-    }).pipe(Effect.withSpan("electric.shape.evict", { attributes: { "electric.collection": options.id } }))
+    }).pipe(Telemetry.withSpan("electric.shape.evict", { attributes: { "electric.collection": kind } }))
     // Another program learned of a refusal while this one stores the rows: the wipe goes through here.
     if (coordinator !== undefined) {
       const off = coordinator.subscribe(options.id, (message) => {

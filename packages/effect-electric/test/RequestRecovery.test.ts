@@ -1,4 +1,5 @@
-import { Effect, Fiber, Latch, Logger, Metric, References, Schedule, Schema, Stream } from "effect"
+import { Collection } from "@smthrs/effect-tanstack-db"
+import { Effect, Exit, Fiber, Latch, Logger, Metric, References, Schedule, Schema, Stream, Tracer } from "effect"
 import { expect, test } from "vitest"
 import { ElectricCollection, ShapeSource } from "../src/index.ts"
 
@@ -64,7 +65,11 @@ const run = (
           : []
       )
       return { attempts, events, metrics, warnings }
-    }).pipe(Effect.provideService(Metric.MetricRegistry, new Map()), Effect.provide(Logger.layer([logger])))
+    }).pipe(
+      Effect.provideService(Collection.TelemetryKinds, ["notes"]),
+      Effect.provideService(Metric.MetricRegistry, new Map()),
+      Effect.provide(Logger.layer([logger]))
+    )
   )
 }
 
@@ -180,4 +185,117 @@ test("stop warnings distinguish exhausted network attempts, unreadable batches a
     const result = await run([reply], "stopped")
     expect(result.warnings).toEqual([{ collection: "notes", status: "none", error }])
   }
+})
+
+test("malformed source statuses preserve the original failure when retries end", async () => {
+  for (const status of [42, 123.5, 1000]) {
+    const failure = new ShapeSource.RequestFailed({ status })
+    const result = await run([failure], "stopped")
+    expect(result.events.at(-1)).toMatchObject({ _tag: "Stopped", error: { cause: failure } })
+    expect(result.metrics).toEqual([
+      ["electric_shape_request_failures", { collection: "notes", status: "other" }, 1],
+      ["electric_shape_stops", { collection: "notes", status: "none" }, 1]
+    ])
+    expect(result.warnings).toEqual([{ collection: "notes", status: "none", error: "RequestFailed" }])
+  }
+})
+
+test("default spans and counters hide private ids, queries and cursors while live requests resume", async () => {
+  const spans: Array<Tracer.NativeSpan> = []
+  const tracer = Tracer.make({
+    span(options) {
+      const span = new Tracer.NativeSpan(options)
+      spans.push(span)
+      return span
+    }
+  })
+  const metrics = await Effect.runPromise(
+    Effect.gen(function*() {
+      for (const [id, live] of [["notes:private-owner", false], ["private-standalone", true]] as const) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const requests: Array<URL> = []
+          const polling = yield* Latch.make()
+          const source: ShapeSource.Source = {
+            request: (url) =>
+              Effect.suspend(() => {
+                requests.push(new URL(url))
+                if (requests.length === 1) return Effect.succeed(new Response(null, { status: 503 }))
+                if (requests.length === 2) {
+                  const batch = good()
+                  // Electric prefetches a catch-up chunk unless this header rules it out.
+                  if (live) batch.headers.set("electric-up-to-date", "")
+                  return Effect.succeed(batch)
+                }
+                return Effect.andThen(polling.open, Effect.never)
+              })
+          }
+          const notes = yield* ElectricCollection.make({
+            id,
+            schema: Schema.Struct({ id: Schema.String }),
+            getKey: (row) => row.id,
+            shape: { url: "https://private.test/v1/shape?scope=private-query", params: { table: "notes" } },
+            retry: Schedule.recurs(1)
+          }).pipe(Effect.provideService(ShapeSource.ShapeSource, source))
+          expect(notes.id).toBe(id)
+          yield* notes.preload
+          yield* polling.await
+          const resumed = requests[2]!.searchParams
+          expect(resumed.get("live") === "true").toBe(live)
+          expect(resumed.get("scope")).toBe("private-query")
+          expect(resumed.get("handle")).toBe("private-handle")
+          expect(resumed.get("offset")).toBe("1_0")
+          yield* notes.evict
+        }))
+      }
+      return (yield* Metric.snapshot).flatMap((metric) =>
+        metric.type === "Counter" && metric.id.startsWith("electric_shape_")
+          ? [[metric.id, metric.attributes, metric.state.count]]
+          : []
+      )
+    }).pipe(Effect.provideService(Tracer.Tracer, tracer), Effect.provideService(Metric.MetricRegistry, new Map()))
+  )
+  expect(metrics).toEqual([
+    ["electric_shape_request_failures", { collection: "unknown", status: "503" }, 2],
+    ["electric_shape_request_recoveries", { collection: "unknown" }, 2]
+  ])
+  const attributes = (name: string) =>
+    spans.filter((span) => span.name === name).map((span) => Object.fromEntries(span.attributes))
+  expect(attributes("electric.shape.evict")).toEqual([
+    { "electric.collection": "unknown" },
+    { "electric.collection": "unknown" }
+  ])
+  const requests = attributes("electric.shape.request")
+  expect(requests).toContainEqual({
+    "electric.collection": "unknown",
+    "electric.shape.live": false,
+    "electric.shape.phase": "first",
+    "http.response.status_code": 200,
+    "electric.shape.bytes": expect.any(Number),
+    "electric.shape.complete": true,
+    "electric.shape.rows": 0
+  })
+  expect(requests).toContainEqual({
+    "electric.collection": "unknown",
+    "electric.shape.live": false,
+    "electric.shape.phase": "catch-up"
+  })
+  expect(requests).toContainEqual({
+    "electric.collection": "unknown",
+    "electric.shape.live": true,
+    "electric.shape.phase": "live"
+  })
+  let successes = 0
+  for (const span of spans) {
+    if (span.name === "electric.shape.request" && span.status._tag === "Ended") {
+      const exit = span.status.exit
+      if (Exit.isSuccess(exit)) {
+        expect(exit).toEqual(Exit.void)
+        successes++
+      } else if (!Exit.hasInterrupts(exit)) {
+        expect(exit).toEqual(Exit.fail("Error"))
+      }
+    }
+    expect(JSON.stringify([span.name, ...span.attributes])).not.toMatch(/private|1_0|offset|handle|url[.]/)
+  }
+  expect(successes).toBeGreaterThan(0)
 })

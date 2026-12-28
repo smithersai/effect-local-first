@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect"
 import * as Queue from "effect/Queue"
 import * as Stream from "effect/Stream"
 import { type Change, type Key, LoadFailed, MutationRefused, type Transaction, TransactionFailed } from "./model.ts"
+import { telemetryKind } from "./telemetry.ts"
 
 type Readable<A extends object, K extends Key> = Pick<
   TanStackCollection<A, K, any>,
@@ -31,12 +32,13 @@ type Readable<A extends object, K extends Key> = Pick<
 export const release = (collection: Pick<TanStackCollection<any, any, any>, "id" | "cleanup">): Effect.Effect<void> =>
   Effect.tryPromise(() => collection.cleanup()).pipe(
     Effect.catch((error) =>
-      Effect.logWarning("collection cleanup failed").pipe(
-        Effect.annotateLogs({
-          collection: collection.id.split(":", 1)[0]!,
-          error: error.cause instanceof SyncCleanupError ? "SyncCleanupError" : "Error"
-        })
-      )
+      Effect.flatMap(telemetryKind(collection.id), (kind) =>
+        Effect.logWarning("collection cleanup failed").pipe(
+          Effect.annotateLogs({
+            collection: kind,
+            error: error.cause instanceof SyncCleanupError ? "SyncCleanupError" : "Error"
+          })
+        ))
     )
   )
 

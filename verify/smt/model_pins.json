@@ -9,8 +9,8 @@
     "advance": {
       "path": "packages/effect-tanstack-db/src/JournalCollection.ts",
       "start": "    const advance =",
-      "end": "    }\n    const stop",
-      "sha256": "e4dd3afd11f40ec78534a7e489c37e29ae9a4a915ab7951ca964b979695c7ef7"
+      "end": "        waiter.resume()\n      }\n    }",
+      "sha256": "b8afbc8ab2cc35c5f27ceef4e711477ae13a332abb3c0254f09a69fb024b0647"
     },
     "commit": {
       "path": "packages/effect-tanstack-db/src/JournalCollection.ts",
@@ -56,7 +56,7 @@
       "path": "packages/effect-tanstack-db/src/Migrations.ts",
       "start": "const forward =",
       "end": "\n}\n",
-      "sha256": "a45712c154cef4ed98e49c151b2a0027a4266bece37a82f2f22cad0b6f0bd1b2"
+      "sha256": "5fd66f9a93ee8da1c5239550bfd4c5d0f21e0115458b24e595b14df8e511bc43"
     },
     "dispatch": {
       "path": "packages/effect-tanstack-db/src/Migrations.ts",

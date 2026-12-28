@@ -36,6 +36,8 @@ import type { Key } from "./internal/model.ts"
 import { decodeOutboxValue, encodeOutboxValue } from "./internal/outboxStored.ts"
 import { toJsonSchemaDocument } from "./internal/schemaFingerprintDocument.ts"
 import { decodeStored, encodeKey, encodeStored, quote } from "./internal/stored.ts"
+import { telemetryKind } from "./internal/telemetry.ts"
+import * as Telemetry from "./Telemetry.ts"
 
 /**
  * A row schema: it checks rows and never transforms them, as
@@ -573,7 +575,8 @@ export const Report = Schema.Struct({ epoch: Schema.Number, collections: Schema.
 export type Report = typeof Report.Type
 
 /**
- * Stored collections `apply` saw, by `store` and `outcome`.
+ * Stored collections `apply` saw, by `store` (the public collection kind,
+ * `unknown` or `undeclared`) and `outcome`.
  *
  * @category metrics
  * @since 0.3.0
@@ -585,7 +588,8 @@ export const migrations = Metric.counter("device_migrations", {
 
 /**
  * Rows set aside in `device_kept`, or deleted from a store that discards, by
- * `store` and `reason`.
+ * public store kind and reason. All refusals from migration steps count
+ * as `unmigratable`, regardless of their stored reason.
  *
  * @category metrics
  * @since 0.3.0
@@ -656,10 +660,24 @@ const report = (
   ...counts
 })
 
-/** A row brought forward, or why not. */
-type Forward = { readonly _tag: "Row"; readonly value: string } | { readonly _tag: "Kept"; readonly reason: string }
+// Only these categories can enter the counters. Keep a step's original reason on the device.
+type KeptCategory =
+  | "unreadable"
+  | "decode"
+  | "defect"
+  | "unmigratable"
+  | "invalid"
+  | "key"
+  | "newer"
+  | "unknown"
+  | "discarded"
 
-const kept = (reason: string): Forward => ({ _tag: "Kept", reason })
+/** A row brought forward, or why not. */
+type Forward =
+  | { readonly _tag: "Row"; readonly value: string }
+  | { readonly _tag: "Kept"; readonly category: KeptCategory; readonly reason: string }
+
+const kept = (category: KeptCategory, reason: string = category): Forward => ({ _tag: "Kept", category, reason })
 
 /**
  * Brings one stored row of `store` from version `from` to this build's. It
@@ -683,7 +701,7 @@ const forward = (store: Local<any, any>, from: number, row: StoredRow): Forward 
     } catch {
       return kept("defect")
     }
-    if (next instanceof Unmigratable) return kept(next.reason)
+    if (next instanceof Unmigratable) return kept("unmigratable", next.reason)
     current = next
   }
   const checked = Schema.decodeUnknownExit(store.schema)(current)
@@ -741,7 +759,7 @@ const prepareKeptTable = (sql: Sql) =>
  * collection's version. A collection at a version this build has no history
  * for, newer or unknown, has every row set aside and starts empty.
  */
-const bringLocal = (sql: Sql, store: Local<any, any>, stored: StoredCollection) =>
+const bringLocal = (sql: Sql, store: Local<any, any>, stored: StoredCollection, kind: string) =>
   transaction(
     sql,
     stored.collection_id,
@@ -768,7 +786,7 @@ const bringLocal = (sql: Sql, store: Local<any, any>, stored: StoredCollection) 
       const at = yield* Clock.currentTimeMillis
       let migrated = 0
       // Report counts only after COMMIT. A rolled-back attempt can run again.
-      const reasons = new Map<string, number>()
+      const reasons = new Map<KeptCategory, number>()
       let keptRows = 0
       let dropped = 0
       for (const { forward, row } of outcomes) {
@@ -786,7 +804,7 @@ const bringLocal = (sql: Sql, store: Local<any, any>, stored: StoredCollection) 
           keptRows++
           yield* appendKept(sql, id, from, row, forward.reason, at)
         }
-        reasons.set(forward.reason, (reasons.get(forward.reason) ?? 0) + 1)
+        reasons.set(forward.category, (reasons.get(forward.category) ?? 0) + 1)
         // The persistence notices a key leaving its expected set; remove it there first.
         yield* sql.execute("DELETE FROM collection_expected_keys WHERE collection_id = ? AND key = ?", [id, row.key])
         yield* sql.execute(`DELETE FROM ${table} WHERE key = ?`, [row.key])
@@ -813,14 +831,14 @@ const bringLocal = (sql: Sql, store: Local<any, any>, stored: StoredCollection) 
       if (!("reasons" in outcome)) return Effect.succeed(outcome)
       return Effect.forEach(
         outcome.reasons,
-        ([reason, count]) => Metric.update(Metric.withAttributes(rowsKept, { store: store.id, reason }), count),
+        ([reason, count]) => Metric.update(Metric.withAttributes(rowsKept, { store: kind, reason }), count),
         { discard: true }
       ).pipe(Effect.as(outcome.result))
     })
   )
 
 /** Sets aside every row of a retired local collection, and empties it. */
-const retire = (sql: Sql, store: Retired, stored: StoredCollection) =>
+const retire = (sql: Sql, store: Retired, stored: StoredCollection, kind: string) =>
   transaction(
     sql,
     stored.collection_id,
@@ -837,41 +855,48 @@ const retire = (sql: Sql, store: Retired, stored: StoredCollection) =>
       return report(stored, store, "retired", { migrated: 0, kept: rows.length, dropped: 0 })
     })
   ).pipe(
-    Effect.tap(({ kept }) =>
-      Metric.update(Metric.withAttributes(rowsKept, { store: store.id, reason: "retired" }), kept)
-    )
+    Effect.tap(({ kept }) => Metric.update(Metric.withAttributes(rowsKept, { store: kind, reason: "retired" }), kept))
   )
 
-const bring = (sql: Sql, registry: Registry, stored: StoredCollection) => {
+const bring = (sql: Sql, registry: Registry, stored: StoredCollection, kind: string) => {
   const store = declarationOf(registry, stored.collection_id)
   if (store === undefined) return Effect.succeed(report(stored, store, "skipped"))
   if (store._tag === "Retired") {
-    return store.kind === "local" ? retire(sql, store, stored) : Effect.succeed(report(stored, store, "retired"))
+    return store.kind === "local" ? retire(sql, store, stored, kind) : Effect.succeed(report(stored, store, "retired"))
   }
   if (stored.schema_version === store.schemaVersion) return Effect.succeed(report(stored, store, "current"))
   // A synced collection's rows are the server's: the persistence drops them as it opens, and they sync again.
   if (store._tag === "Synced") return Effect.succeed(report(stored, store, "resync"))
-  return bringLocal(sql, store, stored)
+  return bringLocal(sql, store, stored, kind)
 }
+
+// A damaged collection_registry row may contain text in the version column.
+const loggedVersion = (version: number) => Number.isSafeInteger(version) ? version : "unknown"
 
 /**
  * Logs and counts one collection's outcome, without its rows: at Warn whenever rows were set aside or dropped,
  * since they no longer show; Debug when it was current; Info otherwise.
  */
-const record = (outcome: CollectionReport) =>
-  Effect.all([
-    Metric.update(
-      Metric.withAttributes(migrations, { store: outcome.store ?? "undeclared", outcome: outcome.outcome }),
-      1
-    ),
-    (outcome.kept + outcome.dropped > 0
-      ? Effect.logWarning
-      : outcome.outcome === "current"
-      ? Effect.logDebug
-      : Effect.logInfo)("device.migrate").pipe(
-        Effect.annotateLogs({ ...outcome, store: outcome.store ?? "undeclared", to: outcome.to ?? "none" })
-      )
+const record = (result: CollectionReport, collection: string) => {
+  const { dropped, from, kept, migrated, outcome, to } = result
+  const store = result.store === null ? "undeclared" : collection
+  const log = kept + dropped > 0 ? Effect.logWarning : outcome === "current" ? Effect.logDebug : Effect.logInfo
+  return Effect.all([
+    Metric.update(Metric.withAttributes(migrations, { store, outcome }), 1),
+    log("device.migrate").pipe(
+      Effect.annotateLogs({
+        collection,
+        store,
+        outcome,
+        from: loggedVersion(from),
+        to: to === null ? "none" : loggedVersion(to),
+        migrated,
+        kept,
+        dropped
+      })
+    )
   ], { discard: true })
+}
 
 /**
  * Brings every collection of the device store on `sql` to this build's
@@ -905,13 +930,14 @@ export const apply = (registry: Registry, sql: Sql): Effect.Effect<Report, Migra
     ).pipe(Effect.mapError(fail))) as ReadonlyArray<StoredCollection>
     const collections: Array<CollectionReport> = []
     for (const collection of stored) {
-      const outcome = yield* bring(sql, registry, collection)
-      yield* record(outcome)
+      const kind = yield* telemetryKind(collection.collection_id)
+      const outcome = yield* bring(sql, registry, collection, kind)
+      yield* record(outcome, kind)
       collections.push(outcome)
     }
     yield* Metric.update(applyMs, (yield* Clock.currentTimeMillis) - startedAt)
     return { epoch: registry.epoch, collections }
-  }).pipe(Effect.withSpan("device.migrate", { attributes: { epoch: registry.epoch } }))
+  }).pipe(Telemetry.withSpan("device.migrate", { attributes: { epoch: registry.epoch } }))
 
 /**
  * What a host runs before it serves the device store:

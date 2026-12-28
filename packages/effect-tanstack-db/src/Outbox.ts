@@ -58,9 +58,10 @@ import type * as Stream from "effect/Stream"
 import * as SubscriptionRef from "effect/SubscriptionRef"
 import * as Tracer from "effect/Tracer"
 import type { Collection } from "./Collection.ts"
-import { errorName } from "./internal/errorName.ts"
 import { type MutationRefused, TransactionFailed } from "./internal/model.ts"
+import { errorCategory } from "./internal/telemetry.ts"
 import type { OutboxUpgrade } from "./Migrations.ts"
+import * as Telemetry from "./Telemetry.ts"
 
 /**
  * The server refused a write for good: it is never sent again, and its
@@ -179,6 +180,11 @@ export interface Options<R> {
   /** The network detector: the library's `WebOnlineDetector` in a browser, `Online.always()` elsewhere. */
   readonly online: Online
   readonly mutations: Readonly<Record<string, Mutation<R>>>
+  /**
+   * Static public mutation names for logs, metrics and spans. Each must be lowercase ASCII words joined by hyphens,
+   * up to 32 characters. Defaults to an empty list. Every other name is reported as `unknown`.
+   */
+  readonly telemetryNames?: ReadonlyArray<string> | undefined
   /**
    * How writes cross builds: `Migrations.outbox(registry)`. Each write is stamped with its rows' versions, and before
    * the outbox loads the stored writes, each one an older build made is upgraded, or parked when it can't be.
@@ -361,7 +367,7 @@ export const refused = Metric.counter("outbox_refused", {
 })
 
 /**
- * Milliseconds from a write to its mutation succeeding, by `name`.
+ * Milliseconds from a write to its mutation succeeding, by `name`. Missing, invalid or future queue times are skipped.
  *
  * @category metrics
  * @since 0.2.0
@@ -439,17 +445,33 @@ const readWrite = (stored: string): { readonly name: string; readonly rows: Read
   }
 }
 
+// Only the built-in reasons are public. Feature-defined reasons remain available on the parked write itself.
+const publicReasons = new Set([
+  "unreadable",
+  "mutation",
+  "collection",
+  "unknown",
+  "newer",
+  "decode",
+  "defect",
+  "invalid",
+  "withdrawn"
+])
+const publicReason = (reason: string): string => publicReasons.has(reason) ? reason : "other"
+
 /**
  * Upgrades every stored write an older build made, before the library loads
  * them: rewrites one it can bring forward, and moves one it can't to
  * `parked:<id>`. Each is logged and counted in `carried`; a storage that fails
  * leaves the write as it was, and the pass goes on to the next one.
  */
-const carry = (storage: StorageAdapter, upgrade: OutboxUpgrade) => {
+const carry = (storage: StorageAdapter, upgrade: OutboxUpgrade, publicName: (name: string) => string) => {
   const logged = <E>(effect: Effect.Effect<void, E>) =>
     effect.pipe(
       Effect.catch((error) =>
-        Effect.logWarning("outbox couldn't upgrade its writes").pipe(Effect.annotateLogs({ error: errorName(error) }))
+        Effect.logWarning("outbox couldn't upgrade its writes").pipe(
+          Effect.annotateLogs({ error: errorCategory(error) })
+        )
       )
     )
   const one = (key: string) =>
@@ -458,27 +480,29 @@ const carry = (storage: StorageAdapter, upgrade: OutboxUpgrade) => {
       if (stored === null) return
       const upgraded = upgrade.write(stored)
       if (upgraded._tag === "Current") return
-      const { name } = readWrite(stored)
+      const write = readWrite(stored)
+      const name = publicName(write.name)
       if (upgraded._tag === "Upgraded") {
         yield* Effect.tryPromise(() => storage.set(key, upgraded.value))
         yield* Metric.update(Metric.withAttributes(carried, { name, outcome: "upgraded", reason: "none" }), 1)
         yield* Effect.logInfo("outbox write upgraded").pipe(Effect.annotateLogs({ name }))
         return
       }
-      const parked: StoredParked = { reason: upgraded.reason, name, write: stored }
+      const parked: StoredParked = { reason: upgraded.reason, name: write.name, write: stored }
       yield* Effect.tryPromise(() =>
         storage.set(`${PARKED_PREFIX}${key.slice(KEY_PREFIX.length)}`, JSON.stringify(parked))
       )
       yield* Effect.tryPromise(() => storage.delete(key))
-      yield* Metric.update(Metric.withAttributes(carried, { name, outcome: "parked", reason: upgraded.reason }), 1)
+      const reason = publicReason(upgraded.reason)
+      yield* Metric.update(Metric.withAttributes(carried, { name, outcome: "parked", reason }), 1)
       yield* Effect.logWarning("outbox write parked").pipe(
-        Effect.annotateLogs({ name, reason: upgraded.reason, stage: "upgrade" })
+        Effect.annotateLogs({ name, reason, stage: "upgrade" })
       )
     })
   return logged(Effect.gen(function*() {
     const keys = yield* Effect.tryPromise(() => storage.keys())
     for (const key of keys.filter((key) => key.startsWith(KEY_PREFIX))) yield* logged(one(key))
-  })).pipe(Effect.withSpan("outbox.carry"))
+  })).pipe(Telemetry.withSpan("outbox.carry"))
 }
 
 // A parked write with the principal its stored write names (none: unstamped). The stamp outlives the enumeration, so
@@ -490,8 +514,7 @@ interface StampedParked {
 
 /**
  * The writes parked in `storage` that are `principal`'s, each with its stamp. A storage that fails reads as none, and
- * is logged. A parked value that can't be read is skipped, and logged as `outbox parked write unreadable` with its
- * `id`.
+ * is logged. A parked value that can't be read is skipped, and logged as `outbox parked write unreadable`.
  */
 const stampedParkedIn = (
   storage: StorageAdapter,
@@ -506,9 +529,7 @@ const stampedParkedIn = (
       if (stored === null) continue
       const parked = readParked(stored)
       if (parked === undefined) {
-        yield* Effect.logWarning("outbox parked write unreadable").pipe(
-          Effect.annotateLogs({ id: key.slice(PARKED_PREFIX.length) })
-        )
+        yield* Effect.logWarning("outbox parked write unreadable")
         continue
       }
       const stamp = stampOf(parked.write)
@@ -528,7 +549,7 @@ const stampedParkedIn = (
   }).pipe(Effect.catch((error) =>
     Effect.as(
       Effect.logWarning("outbox couldn't read its parked writes").pipe(
-        Effect.annotateLogs({ error: errorName(error) })
+        Effect.annotateLogs({ error: errorCategory(error) })
       ),
       []
     )
@@ -560,6 +581,17 @@ interface Metadata {
   readonly principal?: string
 }
 
+// Stored trace data is untrusted. Never forward sampled flags, annotations or other fields to the tracer.
+const storedSpan = (trace: Metadata["trace"]): Tracer.ExternalSpan | undefined => {
+  if (!trace) return undefined
+  const { spanId, traceId } = trace
+  if (
+    typeof traceId !== "string" || !/^[0-9a-f]{32}$/.test(traceId) || /^0+$/.test(traceId) ||
+    typeof spanId !== "string" || !/^[0-9a-f]{16}$/.test(spanId) || /^0+$/.test(spanId)
+  ) return undefined
+  return Tracer.externalSpan({ traceId, spanId })
+}
+
 // The principal a stored write names in its metadata, or none: unstamped, or not a write the library stored.
 const stampOf = (stored: string): string | undefined => {
   try {
@@ -589,6 +621,10 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
   Layer.effect(
     Outbox,
     Effect.gen(function*() {
+      const names = new Set(
+        options.telemetryNames?.filter((name) => name.length <= 32 && /^[a-z]+(?:-[a-z]+)*$/.test(name))
+      )
+      const publicName = (name: string): string => names.has(name) ? name : "unknown"
       const context = yield* Effect.context<R>()
       const run = Effect.runSyncWith(context)
       const status = yield* SubscriptionRef.make<Status>({ leader: false, failing: null, held: false })
@@ -624,7 +660,9 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
         key.startsWith(KEY_PREFIX) && stored !== null && !owns(options.principal, stampOf(stored))
       const seal = (stored: string, stage: "load" | "send") =>
         run(
-          Effect.logWarning("outbox write sealed").pipe(Effect.annotateLogs({ name: readWrite(stored).name, stage }))
+          Effect.logWarning("outbox write sealed").pipe(
+            Effect.annotateLogs({ name: publicName(readWrite(stored).name), stage })
+          )
         )
       // A recovery record is also a tombstone: even a crash before deleting the sendable copy cannot replay it.
       const handingOff = async (id: string) => {
@@ -694,14 +732,14 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
         run(
           Effect.logWarning(stage === "write" ? "outbox couldn't write held index" : "outbox couldn't read held status")
             .pipe(
-              Effect.annotateLogs({ stage, error: errorName(error) })
+              Effect.annotateLogs({ stage, error: errorCategory(error) })
             )
         )
       }
       const orderError = (error: unknown) => {
         run(
           Effect.logWarning("outbox couldn't recover admission order").pipe(
-            Effect.annotateLogs({ error: errorName(error) })
+            Effect.annotateLogs({ error: errorCategory(error) })
           )
         )
       }
@@ -831,7 +869,7 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
           // Notifications are hints and cannot revoke a successful durable admission.
           run(
             Effect.logWarning("outbox couldn't publish its change").pipe(
-              Effect.annotateLogs({ error: errorName(error) })
+              Effect.annotateLogs({ error: errorCategory(error) })
             )
           )
         } finally {
@@ -985,12 +1023,13 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
 
       // Which send of each write this is, for its span; forgotten once the write settles.
       const sends = new Map<string, number>()
-      const send = (name: string, mutation: Mutation<R>): OfflineConfig["mutationFns"][string] => (params) => {
+      const send = (mutationName: string, mutation: Mutation<R>): OfflineConfig["mutationFns"][string] => (params) => {
+        const name = publicName(mutationName)
         // Every write is made by `transact`, which stores its metadata.
         const { id, metadata } = params.transaction as unknown as { readonly id: string; readonly metadata: Metadata }
         const attempt = (sends.get(id) ?? 0) + 1
         sends.set(id, attempt)
-        const trace = metadata.trace
+        const span = storedSpan(metadata.trace)
         const outcome = (value: string): Effect.Effect<void> =>
           Effect.all([
             Effect.annotateCurrentSpan({ outcome: value }),
@@ -1011,16 +1050,20 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
           Effect.tap(() =>
             Effect.gen(function*() {
               yield* outcome("sent")
-              yield* Metric.update(
-                Metric.withAttributes(queuedMs, { name }),
-                (yield* Clock.currentTimeMillis) - metadata.queuedAt
-              )
+              const { queuedAt } = metadata
+              const now = yield* Clock.currentTimeMillis
+              if (Number.isSafeInteger(queuedAt) && queuedAt >= 0 && queuedAt <= now) {
+                yield* Metric.update(Metric.withAttributes(queuedMs, { name }), now - queuedAt)
+              }
             })
           ),
           // A refusal is final and logged; a write that will be sent again is logged on its first retry only, so a long
           // outage writes one line per write, while `attempts` counts every send.
           Effect.tapError((error): Effect.Effect<void> => {
-            const status = String(error.status ?? "none")
+            const code = error.status
+            const status = code !== undefined && Number.isInteger(code) && code >= 100 && code <= 599
+              ? String(code)
+              : "none"
             return error._tag === "Refused"
               ? Effect.all([
                 outcome("refused"),
@@ -1042,7 +1085,7 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
             Effect.all([
               outcome("defect"),
               Effect.logError("outbox write failed").pipe(
-                Effect.annotateLogs({ name, outcome: "defect", "error.type": errorName(defect) })
+                Effect.annotateLogs({ name, outcome: "defect", "error.type": errorCategory(defect) })
               )
             ])
           )
@@ -1068,13 +1111,13 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
               outcome("sealed"),
               Effect.andThen(
                 Effect.logWarning("outbox write sealed").pipe(Effect.annotateLogs({ name, stage: "send" })),
-                Effect.fail(new Sealed({ name }))
+                Effect.fail(new Sealed({ name: mutationName }))
               )
             )
             : Effect.as(outcome(claimed), claimed === "sent_elsewhere")).pipe(
-            Effect.withSpan("outbox.send", {
+            Telemetry.withSpan("outbox.send", {
               attributes: { name, attempt },
-              ...(trace ? { links: [{ span: Tracer.externalSpan(trace), attributes: {} }] } : {})
+              ...(span ? { links: [{ span, attributes: {} }] } : {})
             })
           )
         return Effect.runPromiseExitWith(context)(program).then((exit) => {
@@ -1108,11 +1151,15 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
       // The writes an older build stored are brought forward, or parked, before the library loads any.
       if (options.upgrade !== undefined) {
         // Payload recovery must be able to park unreadable rows before ordering recovery gates replay.
-        yield* carry({
-          ...storage,
-          keys: () =>
-            ownKeys(false)
-        }, options.upgrade)
+        yield* carry(
+          {
+            ...storage,
+            keys: () =>
+              ownKeys(false)
+          },
+          options.upgrade,
+          publicName
+        )
       }
       // A follower can open while another context's admission is paused. Only the leader mutates ordering.
       sequenceReady = serialize(() =>
@@ -1177,7 +1224,9 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
       )
       yield* Effect.tryPromise(() => executor.waitForInit()).pipe(
         Effect.catch((error) =>
-          Effect.logWarning("outbox couldn't load its writes").pipe(Effect.annotateLogs({ error: errorName(error) }))
+          Effect.logWarning("outbox couldn't load its writes").pipe(
+            Effect.annotateLogs({ error: errorCategory(error) })
+          )
         )
       )
 
@@ -1350,7 +1399,9 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
           Effect.tap((write) =>
             Effect.all([
               Effect.annotateCurrentSpan({ outcome: "withdrawn" }),
-              Effect.logInfo("outbox write withdrawn").pipe(Effect.annotateLogs({ name: write.mutationFnName }))
+              Effect.logInfo("outbox write withdrawn").pipe(
+                Effect.annotateLogs({ name: publicName(write.mutationFnName) })
+              )
             ], { discard: true })
           ),
           Effect.tapError(({ reason }) =>
@@ -1361,7 +1412,7 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
               )
             ], { discard: true })
           ),
-          Effect.withSpan("outbox.withdraw")
+          Telemetry.withSpan("outbox.withdraw")
         )
 
       const discard: Service["discard"] = (id) =>
@@ -1379,11 +1430,11 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
           yield* Effect.tryPromise(() => options.storage.delete(key))
           handedOff.delete(id)
           yield* Effect.logInfo("outbox write discarded").pipe(
-            Effect.annotateLogs({ name: parked.name })
+            Effect.annotateLogs({ name: publicName(parked.name) })
           )
         }).pipe(Effect.catch((error) =>
           Effect.logWarning("outbox couldn't discard a parked write").pipe(
-            Effect.annotateLogs({ error: errorName(error) })
+            Effect.annotateLogs({ error: errorCategory(error) })
           )
         ))
 
@@ -1399,7 +1450,7 @@ export const layer = <R>(options: Options<R>): Layer.Layer<Outbox, never, R> =>
         if (take !== undefined && (yield* take(write))) yield* discard(write.id)
         else {
           yield* Effect.logWarning("outbox write parked").pipe(
-            Effect.annotateLogs({ name: write.name, reason: write.reason, stage: "load" })
+            Effect.annotateLogs({ name: publicName(write.name), reason: publicReason(write.reason), stage: "load" })
           )
         }
       }
@@ -1570,7 +1621,7 @@ export const lockLeader = (options: {
           Effect.catchDefect((defect) =>
             Effect.andThen(
               Effect.logWarning("outbox lock refused").pipe(
-                Effect.annotateLogs({ error: defect instanceof Error ? defect.name : typeof defect })
+                Effect.annotateLogs({ error: errorCategory(defect) })
               ),
               Effect.sync(() => {
                 holding = undefined

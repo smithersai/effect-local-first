@@ -135,7 +135,7 @@ describe.skipIf(!electricUp)("make", () => {
     const logger = Logger.make(({ message, logLevel, fiber }) =>
       void lines.push({ message, level: logLevel, annotations: fiber.getRef(References.CurrentLogAnnotations) })
     )
-    const kind = `notes-${crypto.randomUUID()}`
+    const kind = "notes"
     const counts = await run(
       Effect.gen(function*() {
         const { table } = yield* scratchTable
@@ -155,7 +155,11 @@ describe.skipIf(!electricUp)("make", () => {
             Effect.map(({ count }) => count)
           )
         return [yield* count("400"), yield* count("403")]
-      }).pipe(Effect.provide(Logger.layer([logger])), Effect.provideService(Metric.MetricRegistry, new Map()))
+      }).pipe(
+        Effect.provide(Logger.layer([logger])),
+        Effect.provideService(Collection.TelemetryKinds, [kind]),
+        Effect.provideService(Metric.MetricRegistry, new Map())
+      )
     )
     expect(counts).toEqual([1, 1])
     const stops = lines.filter(({ message }) => (message as Array<unknown>)[0] === "electric.shape.stopped")
@@ -940,7 +944,7 @@ describe.skipIf(!electricUp)("a live batch that isn't whole", () => {
     expect(new Set(result.events)).toEqual(new Set(["Sent", "Succeeded"]))
   })
 
-  test("each request records the shape's handle, offset and row count on a span, and no row content", async () => {
+  test("request spans record phase and row counts without shape identity, cursors or row content", async () => {
     const spans: Array<Tracer.NativeSpan> = []
     const tracer = Tracer.make({
       span(options) {
@@ -951,7 +955,8 @@ describe.skipIf(!electricUp)("a live batch that isn't whole", () => {
     })
     const id = await run(Effect.gen(function*() {
       const { table, write } = yield* scratchTable
-      const { faults, collection: notes } = yield* faulty(notesOf(table)).pipe(
+      const { faults, collection: notes } = yield* faulty(notesOf(table, { id: `notes:${crypto.randomUUID()}` })).pipe(
+        Effect.provideService(Collection.TelemetryKinds, ["notes"]),
         Effect.provideService(Tracer.Tracer, tracer)
       )
       yield* notes.preload
@@ -965,18 +970,16 @@ describe.skipIf(!electricUp)("a live batch that isn't whole", () => {
     const attributes = spans.map((span) => Object.fromEntries(span.attributes))
     const live = attributes.filter((span) => span["electric.shape.live"] === true)
     expect(live[0]).toEqual({
-      "electric.collection": id,
+      "electric.collection": "notes",
       "electric.shape.live": true,
-      "electric.shape.request_offset": expect.any(String),
+      "electric.shape.phase": "live",
       "http.response.status_code": 200,
-      "electric.shape.handle": expect.any(String),
-      "electric.shape.offset": expect.any(String),
       "electric.shape.bytes": expect.any(Number),
       "electric.shape.complete": true,
       "electric.shape.rows": 1
     })
-    // The next live request asks from the offset the batch brought.
-    expect(live[1]!["electric.shape.request_offset"]).toBe(live[0]!["electric.shape.offset"])
+    expect(JSON.stringify(attributes)).not.toContain(id)
+    expect(JSON.stringify(attributes)).not.toMatch(/offset|handle/)
     expect(live.at(-1)).toMatchObject({ "electric.shape.complete": false })
     expect(live.at(-1)).not.toHaveProperty("electric.shape.rows")
     expect(JSON.stringify(attributes)).not.toMatch(/words of|"a"|"b"/)

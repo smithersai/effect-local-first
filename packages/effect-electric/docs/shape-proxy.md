@@ -189,7 +189,7 @@ record a request's URL, and its traces record a subrequest's `url.full` and
 "bearer"` (or `ELECTRIC_SECRET_AS=bearer`): the proxy sends
 `authorization: Bearer <secret>` instead, which those records leave out, and
 the gateway checks it in constant time and doesn't pass it on. The proxy's own
-client span records the header redacted.
+client span masks that header when the host opts into tracing it.
 
 ## Refusals
 
@@ -208,11 +208,24 @@ The proxy records with plain Effect, so the host's own logger, tracer and
 metric exporters pick up the records. None of them carries the secret, a where
 clause or a parameter value.
 
-- **Span.** One server span per request, named `name` (default
-  `electric.shape`), with `http.response.status_code` and
-  `electric.shape.live`, `route`, `upstream` and `correlationId`. The `HttpClient` adds its own client span for the call to
-  Electric, with `secret=REDACTED`, `where=REDACTED` and each `params[n]=REDACTED` in `url.full` and `url.query`. A
-  failed call's error shows the same URL. Electric receives the real values.
+- **Spans.** One server span per request, named `name` (default
+  `electric.shape`), with `http.response.status_code`, `electric.shape.live`,
+  `electric.shape.phase`, `route`, `upstream` and `correlationId`. The
+  `HttpClient` adds a client span for the call to Electric. Its `url.full`
+  and `url.query` replace the secret, predicate, predicate parameters and
+  browser protocol values with `REDACTED`. If the host traces headers, the
+  proxy masks `authorization`, `electric-*`, `etag` and `location` in addition
+  to the host's redactions. Electric receives the real values.
+  Both spans omit successful return values. This also covers nested client
+  spans created by a custom transport while it executes the request.
+  Host access decisions and other span kinds keep their own results. A failed
+  client span retains the HTTP error's reason tag, such as `TransportError`
+  or `StatusCodeError`, without the request, response or transport cause.
+  For example, a 409 still reaches the browser with its body and resume
+  headers, and the client span records `error.type` as `409`. Both spans
+  replace other failure values and defects with `REDACTED` and retain
+  interruptions. This affects only the tracer's copy. If a custom `Upstream`
+  dies, the caller still receives the original defect.
 - **Log line.** One line per request, once its body has ended, with the message
   `name` and the annotations `route` (the fixed shape name), `upstream`, `correlationId`, `statusClass`, `status`, `live`, `durationMs`, `bytes` and
   `outcome`, plus `reason` on 503 responses. `outcome` is `complete`, `aborted`

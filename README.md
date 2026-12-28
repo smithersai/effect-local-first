@@ -6,6 +6,27 @@ Run `pnpm install --frozen-lockfile`, `pnpm check`, `pnpm lint`, `pnpm circular`
 
 The TanStack patches under patches/ implement incremental query publication, pending transaction recovery, and SQLite batching. Consuming pnpm workspaces must copy the matching patch files and patchedDependencies entries into their own root.
 
+## Collection telemetry
+
+Collection metrics, warnings and Electric request and eviction spans now share
+a public collection kind. By default all collections aggregate under `unknown`.
+To retain separate series, provide a small static list of public prefixes at
+collection creation. With the setting below, `notes:account:room` reports
+`notes`. Unqualified ids and unregistered prefixes stay under `unknown`.
+
+```ts
+import { Collection } from "@smthrs/effect-tanstack-db"
+import * as Effect from "effect/Effect"
+
+program.pipe(Effect.provideService(Collection.TelemetryKinds, ["notes", "issue-summaries"]))
+```
+
+Keep the original storage ids and lock names. Update dashboards to use
+[request phase and batch counts](packages/effect-electric/docs/api.md#sync-metrics-and-warnings).
+Request spans omit raw queries, handles and offsets. The
+[collection API](packages/effect-tanstack-db/docs/api.md#collectiontelemetrykinds)
+describes the allowed prefixes.
+
 ## VibeLang examples
 
 The [open todos example](packages/effect-tanstack-db/examples/openTodos.vibe) uses a schema and an Effect block to insert two rows, complete one and observe the live query. The [TypeScript quickstart](packages/effect-tanstack-db/examples/quickstart.ts) performs the same steps. Both leave `Ship it` open and report `MutationRefused:insert` for the duplicate key.
@@ -45,7 +66,7 @@ The manual [release workflow](.github/workflows/release.yml) verifies the source
 | Lean | Journal waiters, Electric fence ordering, migration indices and log-message independence | 15 audited theorems in 4 model modules |
 | Z3 | Journal wakeups, Electric response certification and eviction, collection resolution, forward migration, archive multiplicity and error labels | 7 satisfiable premise sets, 7 unsatisfiable counterexample queries, 21 source pins |
 | Differential and concurrency fuzzing | Lean and TypeScript fence observations, plus two transaction sources interleaved with hydration | 8,921 differential traces and 4,096 transaction schedules |
-| Safety audit | Complete file inventory for package source and dependency patches | 30 entries, zero digest drift |
+| Safety audit | Complete file inventory for package source and dependency patches | 31 entries, zero digest drift |
 | Batch benchmark | Valid batch count and rejection of a malformed final message | 40 fresh processes per mode, all returned the expected results |
 
 `node tools/packed-consumer.mjs` also checks outbox recovery from a process killed between a committed SQLite write and its acknowledgement. The next process uses a different owner and must leave the queue intact. Reopening as the original owner must replay in admission order with the original keys and values. The first write is attempted twice. The destination uses those keys to apply it once. Reproduce the generated rows with `OUTBOX_SEED=20261228 node tools/packed-consumer.mjs` after `pnpm build`. The test removes both temporary databases on exit.
@@ -56,8 +77,8 @@ Run `node bench/batch.mjs` after installing dependencies. Each observation times
 
 ## Shared lifecycle code
 
-[Smithers SDK](https://github.com/smithersai/smithers/tree/00e4e7a05958921c59b8425434b745b26abf4895) maintains the
-Electric shape responses, writer elections and their lifecycle tests. This package pins those files locally so
+[Smithers SDK](https://github.com/smithersai/smithers/tree/336083539453b78bc6d6153049e9ea1bdde4ab1a) maintains the
+Electric shape responses, public telemetry kinds, writer elections and their lifecycle tests. This package pins those files locally so
 tests and builds work offline. `pnpm check:lifecycle` verifies their bytes against
 [`tools/sdk-lifecycle.sha256`](tools/sdk-lifecycle.sha256).
 

@@ -44,7 +44,7 @@ const texts = (rows: ReadonlyArray<Note>) => rows.map(({ id, text }) => `${id}:$
 describe("a persisted collection", () => {
   test("keeps its rows for the next program, which restores them and records how long that took", async () => {
     const path = databaseFile()
-    const collection = `${id("notes")}:private-repository-restore`
+    const collection = `notes:${id("private-repository-restore")}`
     await program(
       path,
       Effect.gen(function*() {
@@ -64,7 +64,7 @@ describe("a persisted collection", () => {
         const rows = yield* second.toArray
         // The restore time is recorded in the scope's background, once restored: wait until it is.
         const count = yield* Metric.value(
-          Metric.withAttributes(Persistence.restoreMs, { collection: collection.split(":", 1)[0]! })
+          Metric.withAttributes(Persistence.restoreMs, { collection: "unknown" })
         ).pipe(
           Effect.map(({ count }) => count),
           Effect.repeat({ until: (count) => count > 0, schedule: Schedule.spaced("5 millis"), times: 400 })
@@ -78,7 +78,7 @@ describe("a persisted collection", () => {
 
   test("a write the device couldn't store rolls back, logged by collection, operation and error name, and counted", async () => {
     const path = databaseFile()
-    const collection = `${id("refused")}:private-repository-write`
+    const collection = `refused:${id("private-repository-write")}`
     const refusing = { now: false }
     const refusingLayer = Persistence.layer({
       open: () => {
@@ -107,7 +107,7 @@ describe("a persisted collection", () => {
         for (const write of writes) yield* Effect.flip(write.persisted)
         const failures = (operation: string) =>
           Metric.value(
-            Metric.withAttributes(Persistence.writeFailures, { collection: collection.split(":", 1)[0]!, operation })
+            Metric.withAttributes(Persistence.writeFailures, { collection: "refused", operation })
           ).pipe(
             Effect.map(({ count }) => count),
             Effect.repeat({ until: (count) => count > 0, schedule: Schedule.spaced("5 millis"), times: 400 })
@@ -116,7 +116,11 @@ describe("a persisted collection", () => {
           rows: texts(yield* kept.toArray),
           counted: [yield* failures("update"), yield* failures("delete"), yield* failures("insert")]
         }
-      })).pipe(Effect.provide(refusingLayer), Effect.provide(ownMetrics()))
+      })).pipe(
+        Effect.provide(refusingLayer),
+        Effect.provide(ownMetrics()),
+        Effect.provideService(Collection.TelemetryKinds, ["refused"])
+      )
     )
     // Each write rolled back: the device has what it stored.
     expect(result).toEqual({ rows: ["a:a"], counted: [1, 1, 1] })
@@ -125,7 +129,7 @@ describe("a persisted collection", () => {
       ["update", "delete", "insert"].map((operation) =>
         expect.objectContaining({
           level: "Warn",
-          collection: collection.split(":", 1)[0]!,
+          collection: "refused",
           operation,
           error: expect.any(String)
         })
@@ -197,16 +201,20 @@ describe("a synced collection made with persist", () => {
       open: () => ({ execute: () => Promise.reject(new TypeError("SENTINEL disk")), close: () => undefined }),
       make: (database) => createBrowserWASQLitePersistence({ database })
     })
-    const kind = id("broken")
+    const kind = "broken"
     const { result, logs } = await withLogs(
       Effect.scoped(Effect.gen(function*() {
         // The id names a conversation after its kind; only the kind is recorded.
-        yield* synced(`${kind}:conversation-1`, [], false)
+        yield* synced(`${kind}:${id("conversation-1")}`, [], false)
         return yield* Metric.value(Metric.withAttributes(Persistence.restoreFailures, { collection: kind })).pipe(
           Effect.map(({ count }) => count),
           Effect.repeat({ until: (count) => count > 0, schedule: Schedule.spaced("5 millis"), times: 400 })
         )
-      })).pipe(Effect.provide(broken), Effect.provide(ownMetrics()))
+      })).pipe(
+        Effect.provide(broken),
+        Effect.provide(ownMetrics()),
+        Effect.provideService(Collection.TelemetryKinds, [kind])
+      )
     )
     expect(result).toBe(1)
     const failed = logs.filter(({ message }) => (message as Array<unknown>)[0] === "persisted restore failed")
@@ -250,6 +258,38 @@ describe("without a database", () => {
       })
     )
     expect(JSON.stringify(logs)).not.toContain("no OPFS")
+  })
+
+  test("host-controlled error identifiers and throwing accessors cannot escape or prevent memory fallback", async () => {
+    const privateName = "PrivateDeviceIdentifier"
+    const throwing = {
+      get name(): string {
+        throw new Error(privateName)
+      }
+    }
+    const sql = (cause: unknown) => new SqlError({ reason: new ConnectionError({ cause }) })
+    const malformed = sql(undefined)
+    Object.defineProperty(malformed.reason, "_tag", { value: privateName })
+    const cases = [
+      [malformed, { error: "SqlError", reason: "UnknownError", errorCode: "Error" }],
+      [{ _tag: privateName }, { error: "Error" }],
+      [throwing, { error: "Error" }],
+      [sql(throwing), { error: "Error" }],
+      [sql({ name: privateName }), { error: "SqlError", reason: "ConnectionError", errorCode: "Error" }]
+    ] as const
+    for (const [cause, expected] of cases) {
+      const unavailable = Persistence.layer({
+        open: () => Promise.reject(cause),
+        make: () => {
+          throw new Error("never built")
+        }
+      })
+      const { result, logs } = await withLogs(Effect.service(Persistence.Persistence).pipe(Effect.provide(unavailable)))
+      expect(result.persistence).toEqual(Option.none())
+      expect(logs).toHaveLength(1)
+      expect(logs[0]!.annotations).toEqual(expected)
+      expect(JSON.stringify(logs)).not.toContain(privateName)
+    }
   })
 
   test("a refused SQL connection records its reason and cause name without SQL or content", async () => {

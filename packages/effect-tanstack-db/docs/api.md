@@ -19,6 +19,22 @@ import {
 
 ## `Collection`
 
+### `Collection.TelemetryKinds`
+
+Collection logs and metrics use `collection: "unknown"` by default. To group
+them by public kind, provide a small, static list when creating collections.
+
+```ts
+program.pipe(Effect.provideService(Collection.TelemetryKinds, ["notes", "issue-summaries"]))
+```
+
+`Collection.telemetryKind(id)` returns an Effect that selects a registered kind
+from a qualified id. With the list above, `notes:account:room` reports `notes`.
+An unregistered prefix, a missing or empty suffix, or an invalid kind reports
+`unknown`. Public kinds consist of lowercase ASCII words joined by hyphens,
+at most 32 characters total. Keep names, tenant ids and other runtime values
+out of the list. Storage, locks and synchronization still use the original id.
+
 ### `Collection.local`
 
 ```ts
@@ -51,8 +67,7 @@ An in-memory collection whose rows are kept on the device through
 persisted collection without a sync source. Its writes apply at once, then are
 stored; `preload` and `restored` wait for the stored rows. A write the device
 couldn't store rolls back: it is logged as `persisted write failed` at Warn
-level, with `collection`, `operation` and `error` (the error's name, never its
-message), and counted in `Persistence.writeFailures`. A changed
+level, with `collection`, `operation` and `error` (a fixed error category), and counted in `Persistence.writeFailures`. A changed
 `schemaVersion` does what the persistence's `schemaMismatchPolicy` says.
 Without a database (`Persistence.memory`, or one that couldn't open) it is the
 same as `local`.
@@ -92,8 +107,8 @@ network-first initial rendering that waits for no network
 the network's rows follow. `restored` waits for them, and the milliseconds it
 took are recorded in `Persistence.restoreMs`. A restore that fails, so the
 collection starts without its stored rows, is logged as `persisted restore
-failed` at Warn with `collection` (its kind: the id up to its first `:`) and
-`error` (the error's name, never its message), and counted in
+failed` at Warn with `collection` and
+`error` (a fixed error category), and counted in
 `Persistence.restoreFailures`. Without a database, the rows stay in memory.
 
 Each transaction the sync adapter opens reaches TanStack DB's persisted core
@@ -118,8 +133,7 @@ writing, from what the database stored. A writer that stops lets the lock go
 only once the database has stored, or refused, what it committed, so none of
 its commits lands after the next writer's. A source that throws as it starts
 fails the collection (`markError`), as it would alone, logged as `persisted
-sync failed` at Warn level with `collection` (its kind: the id up to its first
-`:`) and `error` (the error's name, never its message), and the program lets
+sync failed` at Warn level with `collection` and `error` (a fixed error category), and the program lets
 the lock go. Each role a program's source takes is counted in
 `Persistence.syncRoles` and logged as `persisted sync role`, with `collection`
 and `role` (`writer` or `watcher`): at Debug for a first role
@@ -491,22 +505,34 @@ effect is absent when there is no database.
 
 ### Metrics and errors
 
-| Export                   | Is                                                                                                                                                                |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unavailable`            | Counter `persistence_unavailable`: times the database couldn't open, so rows stayed in memory.                                                                    |
-| `restoreMs`              | Histogram `persistence_restore_ms`, by `collection` (its kind, the id up to its first `:`): milliseconds from making a persisted collection to its rows restored. |
-| `restoreFailures`        | Counter `persistence_restore_failures`, by `collection` (its kind, the id up to its first `:`): persisted collections whose restore failed.                       |
-| `writeFailures`          | Counter `persistence_write_failures`, by `collection` and `operation`: writes to a persisted collection the device couldn't store.                                |
-| `syncRoles`              | Counter `persistence_sync_roles`, by `collection` and `role` (`writer` or `watcher`): roles a synced collection's source took in this program.                    |
-| `LIST_COLLECTIONS`       | SQL statement `SELECT collection_id FROM collection_registry`, used by `Persistence.collections`.                                                                 |
-| `CollectionsUnreadable`  | `Data.TaggedError` with `cause: unknown`: the stored collection registry could not be read.                                                                       |
-| `PersistenceUnavailable` | `Data.TaggedError` with `cause: unknown`: the database couldn't be opened. `cause` is what the host reported.                                                     |
+| Export                   | Is                                                                                                                                             |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unavailable`            | Counter `persistence_unavailable`: times the database couldn't open, so rows stayed in memory.                                                 |
+| `restoreMs`              | Histogram `persistence_restore_ms`, by `collection`: milliseconds from making a persisted collection to its rows restored.                     |
+| `restoreFailures`        | Counter `persistence_restore_failures`, by `collection`: persisted collections whose restore failed.                                           |
+| `writeFailures`          | Counter `persistence_write_failures`, by `collection` and `operation`: writes to a persisted collection the device couldn't store.             |
+| `syncRoles`              | Counter `persistence_sync_roles`, by `collection` and `role` (`writer` or `watcher`): roles a synced collection's source took in this program. |
+| `LIST_COLLECTIONS`       | SQL statement `SELECT collection_id FROM collection_registry`, used by `Persistence.collections`.                                              |
+| `CollectionsUnreadable`  | `Data.TaggedError` with `cause: unknown`: the stored collection registry could not be read.                                                    |
+| `PersistenceUnavailable` | `Data.TaggedError` with `cause: unknown`: the database couldn't be opened. `cause` is what the host reported.                                  |
 
-When `Persistence.layer` cannot open a SQL connection, `persistence unavailable`
-records the SQL reason tag as `reason` and the underlying cause's tag or error
-name as `errorCode`, alongside `error`. It never records SQL, error messages, or
-stored values. This distinguishes a refused OPFS operation from a connection
-or transport failure without exposing user content.
+When `Persistence.layer` falls back to memory, check the `persistence unavailable`
+warning. A SQL connection failure reports `error: "SqlError"` and the SQL reason
+category. A failed browser preparation retains the known code
+`@smthrs/platform-browser/PrepareFailed`. Other host errors use `TypeError`,
+`RangeError`, `SyntaxError` or `Error`. SQL, stored values and arbitrary host
+names stay out of the warning.
+
+## `Telemetry.withSpan`
+
+Use `operation.pipe(Telemetry.withSpan("device.read"))` when an adapter might
+return a row or fail with a sensitive payload. The caller receives the original
+value or cause. The tracer receives a void success, a failure labeled `Error`,
+a defect labeled `Defect` or an interruption. A defect takes precedence over
+a failure in a mixed cause. Timing, parent relationships and explicit links
+still work. Keep names, attributes and events public. This helper only filters
+the exit of its own span. The outbox, device migrations and Electric collection
+requests already use it.
 
 ## `Outbox`
 
@@ -549,16 +575,32 @@ A leader whose recovery can't read the storage refuses every write with
 next `transact` or `retryNow` repeats the recovery, then loads the stored
 writes, so they are sent before any write admitted after. Each failure is logged
 as `outbox couldn't recover admission order` at Warn level with `error`, the
-storage error's name.
+storage error category.
 
 Held status treats persisted transaction rows as authoritative on every
 invalidation, including previously cached keys. `retryNow` remains a synchronous
 signal for input handlers and schedules dirty-index repair on the existing storage
 chain, even when the last transaction has already settled. Diagnostics include
 `outbox admission order migrated` with the write count, and index read/write
-failures with their stage and error name, without payloads or owner identities.
+failures with their stage and error category, without payloads or owner identities.
 
 ### `Outbox.layer`
+
+Mutation names in logs, metrics and spans default to `unknown`. To break out
+specific operations, pass a static list such as `telemetryNames: ["save", "delete-note"]`.
+Each name must exactly match a lowercase ASCII word or hyphen-separated words
+with at most 32 characters in total. Never derive the list from stored writes.
+Update dashboards that previously filtered on a mutation name. Dispatch and
+your parked-write callbacks still use the original name and reason.
+
+An HTTP status outside the integers 100–599 becomes `none`. Unrecognized
+parking reasons become `other`. Stored trace links require nonzero lowercase
+hexadecimal trace and span ids of 32 and 16 digits respectively. Invalid
+links are omitted without stopping the send. A missing, negative, fractional,
+unsafe or future queue timestamp skips the `outbox_queued_ms` sample.
+The accepted write still counts as sent. Count send attempts with
+`outbox_attempts` and inspect `outbox_refused` by status before enabling debug
+logs. Debug lines report the reason a withdrawal did not go through.
 
 ```ts
 const layer: <R>(options: Options<R>) => Layer.Layer<Outbox, never, R>
@@ -573,6 +615,7 @@ interface Options<R> {
   readonly leader?: Leader
   readonly online: Online
   readonly mutations: Readonly<Record<string, Mutation<R>>>
+  readonly telemetryNames?: ReadonlyArray<string> | undefined
   readonly upgrade?: Migrations.OutboxUpgrade | undefined
   readonly parked?: Readonly<Record<string, (write: Parked) => Effect.Effect<boolean, never, R>>> | undefined
   readonly principal?: Principal | undefined
@@ -625,7 +668,7 @@ parked write.
 Starts the outbox and waits until it has loaded the writes stored earlier,
 restored their rows, and asked to lead; a storage it can't read at start is
 logged as `outbox couldn't load its writes` at Warn level, with `error`, the
-storage error's name. The outbox stops when the layer closes.
+storage error category. The outbox stops when the layer closes.
 
 A mutation's typed failure becomes the library's retry decision:
 
@@ -633,7 +676,7 @@ A mutation's typed failure becomes the library's retry decision:
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Retry`             | Is sent again after the library's backoff, 1 second doubling to 60, jittered, or at once on `retryNow` or the browser coming back online. Its first retry is logged as `outbox write retrying` at Warn level with `name`, `status` (or `none`) and `outcome: "retry"`; later ones only count in `attempts`. |
 | `Refused`           | Is never sent again; its optimistic rows roll back and `settled` fails. It is logged as `outbox write refused` at Warn level with `name`, `status` (or `none`) and `outcome: "refused"`, and counted in `refused`.                                                                                          |
-| a defect            | Is never sent again; its rows roll back, and it is logged as `outbox write failed` at Error level with `name`, `outcome: "defect"` and `error.type`, the defect's name, never its message.                                                                                                                  |
+| a defect            | Is never sent again; its rows roll back, and it is logged as `outbox write failed` at Error level with `name`, `outcome: "defect"` and `error.type`, the bounded error category.                                                                                                                            |
 
 The outbox throws the library errors with fixed messages, and its
 `shouldRetry` retries only an error named `OutboxRetry`. So the library's own
@@ -719,16 +762,16 @@ interface Status {
 }
 ```
 
-| Field       | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `admission` | Reads this program's live receipt for a mutation and idempotency key that is the principal's now: stamped with it, or unstamped when it owns unstamped writes. Restored writes are already durable and have no live receipt in this program.                                                                                                                                                                                                                                                                                                                        |
-| `transact`  | Writes through mutation `name`. `mutate` runs at once, synchronously, inside the write, so its inserts, updates and deletes show as optimistic rows until the write settles. Fails with `NotAdmitted` when this program doesn't lead (it never takes the library's online-only path), and with `mutate`'s `MutationRefused`, after rolling the write back. The current span, if any, is stored with the write.                                                                                                                                                      |
-| `status`    | The outbox's state now, then each change: whether this program leads, whether an owned stored write is held (`held`), and whether the last send failed on the `network` (no status) or at the `server`; null once a send gets through.                                                                                                                                                                                                                                                                                                                              |
-| `retryNow`  | Sends every waiting write now instead of waiting out its backoff: the network detector's `notifyOnline`.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `withdraw`  | Takes back a write not sent yet, by its idempotency key: deletes it from the storage, so it is never sent, and rolls back its optimistic rows. Fails with `NotWithdrawn` when it can't. See below.                                                                                                                                                                                                                                                                                                                                                                  |
-| `handoff`   | Takes back a write not sent yet into a durable home `accept` writes, such as a draft, so a crash between the two loses neither. See below.                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `parked`    | The writes parked now: ones an older build stored that this build can't send as they were meant, and unfinished `handoff`s (reason `withdrawn`), with the mutation's `name`, the `reason` and the rows as stored, which no schema checked. A storage that can't be read reads as none, logged as `outbox couldn't read its parked writes` with `error`. A parked value that isn't a parked write, such as one cut short, is skipped and logged as `outbox parked write unreadable` at Warn level with its `id`; it never stops the outbox, and `discard` leaves it. |
-| `discard`   | Deletes parked write `id`, logged as `outbox write discarded` at Info level with its `name`. One that isn't parked changes nothing; a storage that fails is logged as `outbox couldn't discard a parked write` with `error`.                                                                                                                                                                                                                                                                                                                                        |
+| Field       | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `admission` | Reads this program's live receipt for a mutation and idempotency key that is the principal's now: stamped with it, or unstamped when it owns unstamped writes. Restored writes are already durable and have no live receipt in this program.                                                                                                                                                                                                                                                                                                                                      |
+| `transact`  | Writes through mutation `name`. `mutate` runs at once, synchronously, inside the write, so its inserts, updates and deletes show as optimistic rows until the write settles. Fails with `NotAdmitted` when this program doesn't lead (it never takes the library's online-only path), and with `mutate`'s `MutationRefused`, after rolling the write back. The current span, if any, is stored with the write.                                                                                                                                                                    |
+| `status`    | The outbox's state now, then each change: whether this program leads, whether an owned stored write is held (`held`), and whether the last send failed on the `network` (no status) or at the `server`; null once a send gets through.                                                                                                                                                                                                                                                                                                                                            |
+| `retryNow`  | Sends every waiting write now instead of waiting out its backoff: the network detector's `notifyOnline`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `withdraw`  | Takes back a write not sent yet, by its idempotency key: deletes it from the storage, so it is never sent, and rolls back its optimistic rows. Fails with `NotWithdrawn` when it can't. See below.                                                                                                                                                                                                                                                                                                                                                                                |
+| `handoff`   | Takes back a write not sent yet into a durable home `accept` writes, such as a draft, so a crash between the two loses neither. See below.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `parked`    | The writes parked now: ones an older build stored that this build can't send as they were meant, and unfinished `handoff`s (reason `withdrawn`), with the mutation's `name`, the `reason` and the rows as stored, which no schema checked. A storage that can't be read reads as none, logged as `outbox couldn't read its parked writes` with `error`. A parked value that isn't a parked write, such as one cut short, is skipped and logged as `outbox parked write unreadable` at Warn level without identifying the write. The outbox keeps running and `discard` leaves it. |
+| `discard`   | Deletes parked write `id`, logged as `outbox write discarded` at Info level with its `name`. One that isn't parked changes nothing; a storage that fails is logged as `outbox couldn't discard a parked write` with `error`.                                                                                                                                                                                                                                                                                                                                                      |
 
 `Write.admitted` succeeds once the write is stored, and fails with
 `NotAdmitted` (`reason: "storage"`) when the storage refused it, or
@@ -848,7 +891,7 @@ as a follower's. A program that answered `false` waits in line, and a lock
 granted later is reported through `onLeadershipChange`. Released before the
 lock manager answers, it answers `false`. A lock manager that refuses the
 request answers `false` too, logged as `outbox lock refused` at Warn level with
-the error's name (`error`); the next `requestLeadership` or `take` asks again.
+the error category (`error`); the next `requestLeadership` or `take` asks again.
 
 `take` makes this program lead at once, as the tab a person is using should: it
 steals the lock unless this program leads already, and completes once the
@@ -924,8 +967,6 @@ changes without a new version fails a test. The guide is
 | `KEPT_TABLE`                                                               | `device_kept`: rows set aside, with their collection, key, version, stored value, reason and time.                                                                                                                                                   |
 | `migrations`, `rowsKept`, `applyMs`                                        | Counter `device_migrations` by `store` and `outcome`; counter `device_rows_kept` by `store` and `reason`; histogram `device_migrate_ms`.                                                                                                             |
 | `Unmigratable`, `InvalidDeclaration`, `Undeclared`, `MigrationFailed`      | The errors: a migration refused a row; a declaration can't hold; a collection opened undeclared; a statement failed and its collection rolled back.                                                                                                  |
-
-Diagnostic `collection` attributes identify the collection kind (the prefix before `:`), never its repository-qualified storage identity. This applies to writer roles, restore timing and write failures. Storage and coordination continue using the full identity.
 
 `outbox.admission(name, idempotencyKey)` reads this program's live `Write` receipt. None does not certify absence: a restored write was already durably stored by an earlier program. `transact(name, { idempotencyKey, joinExisting: true }, mutate)` joins a live write of that mutation and key without running `mutate` again. It shares both admission and settlement, including storage refusal. Joining is opt-in; callers allocate a new key for a different operation.
 

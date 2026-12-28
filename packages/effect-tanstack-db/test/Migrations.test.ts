@@ -1,5 +1,19 @@
 import { createBrowserWASQLitePersistence } from "@tanstack/browser-db-sqlite-persistence"
-import { Arbitrary, Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Metric, Option, Schema, Scope } from "effect"
+import {
+  Arbitrary,
+  Cause,
+  Clock,
+  Deferred,
+  Effect,
+  Exit,
+  Fiber,
+  Layer,
+  Metric,
+  Option,
+  Schema,
+  Scope,
+  Tracer
+} from "effect"
 import { describe, expect, test } from "vitest"
 import { Collection, Migrations, Persistence } from "../src/index.ts"
 import { databaseFile, id, Note, persistenceOn, sqlite, withLogs } from "./fixtures.ts"
@@ -459,15 +473,15 @@ describe("apply", () => {
       Migrations.apply(Migrations.registry({ stores: [store] }), Migrations.promiseSql(sqlite(path))).pipe(
         Effect.flatMap((report) =>
           Effect.map(
-            Metric.value(Metric.withAttributes(Migrations.rowsKept, { store: collection, reason: "negative" })),
-            ({ count }) => ({ report, negative: count })
+            Metric.value(Metric.withAttributes(Migrations.rowsKept, { store: "unknown", reason: "unmigratable" })),
+            ({ count }) => ({ report, refused: count })
           )
         ),
         Effect.provide(ownMetrics())
       )
     )
     expect(result.report.collections[0]).toMatchObject({ outcome: "migrated", migrated: 1, kept: 4, dropped: 0 })
-    expect(result.negative).toBe(1)
+    expect(result.refused).toBe(1)
     expect((await keptRows(path)).map(({ key, reason, version }) => [key, reason, version])).toEqual([
       ["s:b", "negative", 1],
       ["s:c", "decode", 1],
@@ -476,7 +490,16 @@ describe("apply", () => {
     ])
     expect(await readLocal(path, store)).toEqual([{ id: "a", text: "a", n: 1, tags: [] }])
     const line = logs.find((log) => (log.message as Array<unknown>)[0] === "device.migrate")!
-    expect(line.annotations).toMatchObject({ collection, outcome: "migrated", from: 1, to: 2, migrated: 1, kept: 4 })
+    expect(line.annotations).toEqual({
+      collection: "unknown",
+      store: "unknown",
+      outcome: "migrated",
+      from: 1,
+      to: 2,
+      migrated: 1,
+      kept: 4,
+      dropped: 0
+    })
     // Rows that no longer show are a failure the device records.
     expect(line.level).toBe("Warn")
     // Never a row's content.
@@ -609,7 +632,7 @@ describe("apply", () => {
         const metrics = ownMetrics()
         const recorded = () =>
           Effect.runPromise(
-            Metric.value(Metric.withAttributes(Migrations.rowsKept, { store: collection, reason: "defect" })).pipe(
+            Metric.value(Metric.withAttributes(Migrations.rowsKept, { store: "unknown", reason: "defect" })).pipe(
               Effect.provide(metrics)
             )
           )
@@ -650,7 +673,7 @@ describe("apply", () => {
         execute: (statement, params) =>
           statement === "COMMIT" ? Effect.fail(new Error("commit failed")) : sql.execute(statement, params)
       }
-      const count = Metric.value(Metric.withAttributes(Migrations.rowsKept, { store: collection, reason: "retired" }))
+      const count = Metric.value(Metric.withAttributes(Migrations.rowsKept, { store: "unknown", reason: "retired" }))
       const check = Effect.gen(function*() {
         expect((yield* Effect.flip(Migrations.apply(registry, rejected))).collection).toBe(collection)
         expect((yield* count).count).toBe(0)
@@ -1159,6 +1182,97 @@ describe("apply", () => {
     expect(again.collections.find((entry) => entry.collection === local)).toMatchObject({ kept: 0 })
   })
 
+  test("an undeclared store with a damaged schema version emits neither its id nor the cell value", async () => {
+    const path = databaseFile()
+    const collection = id("private-store")
+    await writeLocal(path, notesAt(collection, 1), [v1("a", 1)])
+    const database = sqlite(path)
+    try {
+      await database.execute("UPDATE collection_registry SET schema_version = ? WHERE collection_id = ?", [
+        "private-version",
+        collection
+      ])
+      const { logs } = await withLogs(
+        Migrations.apply(Migrations.registry({ stores: [] }), Migrations.promiseSql(database)).pipe(
+          Effect.provide(ownMetrics())
+        )
+      )
+      expect(logs[0]!.annotations).toMatchObject({
+        collection: "unknown",
+        store: "undeclared",
+        from: "unknown",
+        to: "none",
+        outcome: "skipped"
+      })
+      expect(JSON.stringify(logs)).not.toContain("private-")
+    } finally {
+      database.close()
+    }
+  })
+
+  test("telemetry groups private collection ids and refusal reasons while the device keeps their details", async () => {
+    const path = databaseFile()
+    const collection = id("notes:private-owner")
+    const retired = id("private-archive")
+    const reasons = ["private-first", "private-second", "decode"]
+    await writeLocal(path, notesAt(collection, 1), reasons.map((text, index) => v1(String(index), index, text)))
+    await writeLocal(path, notesAt(retired, 1), [v1("private-key", 1)])
+    const store = Migrations.local({
+      id: collection,
+      versions: [NoteV1, NoteV2],
+      migrations: [Migrations.step(NoteV1, NoteV2, (row) => new Migrations.Unmigratable({ reason: row.text }))],
+      getKey: (row) => row.id
+    })
+    const registry = Migrations.registry({
+      stores: [store],
+      retired: [Migrations.retired({ id: retired, kind: "local", version: 1 })]
+    })
+    const spans: Array<Tracer.NativeSpan> = []
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options)
+        spans.push(span)
+        return span
+      }
+    })
+    const database = sqlite(path)
+    const { logs, result } = await withLogs(
+      Effect.gen(function*() {
+        const report = yield* Migrations.apply(registry, Migrations.promiseSql(database))
+        const counters = (yield* Metric.snapshot).flatMap((metric) =>
+          metric.type === "Counter" && metric.id.startsWith("device_")
+            ? [[metric.id, metric.attributes, metric.state.count]]
+            : []
+        )
+        return { report, counters }
+      }).pipe(
+        Effect.ensuring(Effect.sync(() => database.close())),
+        Effect.provideService(Tracer.Tracer, tracer),
+        Effect.provideService(Collection.TelemetryKinds, ["notes"]),
+        Effect.provide(ownMetrics())
+      )
+    )
+    expect(result.report.collections).toMatchObject([
+      { collection, store: collection, kept: 3 },
+      { collection: retired, store: retired, kept: 1 }
+    ])
+    expect((await keptRows(path)).map((row) => row.reason)).toEqual([...reasons, "retired"])
+    expect(result.counters).toHaveLength(4)
+    expect(result.counters).toEqual(expect.arrayContaining([
+      ["device_rows_kept", { store: "notes", reason: "unmigratable" }, 3],
+      ["device_rows_kept", { store: "unknown", reason: "retired" }, 1],
+      ["device_migrations", { store: "notes", outcome: "migrated" }, 1],
+      ["device_migrations", { store: "unknown", outcome: "retired" }, 1]
+    ]))
+    expect(logs.map((log) => log.annotations)).toMatchObject([
+      { collection: "notes", store: "notes", outcome: "migrated", kept: 3 },
+      { collection: "unknown", store: "unknown", outcome: "retired", kept: 1 }
+    ])
+    const migration = spans.find(({ name }) => name === "device.migrate")!
+    expect(migration.status).toMatchObject({ _tag: "Ended", exit: Exit.void })
+    expect(JSON.stringify([logs, result.counters, ...migration.attributes])).not.toContain("private-")
+  })
+
   test("counts each collection's outcome by store and records the run's time", async () => {
     const path = databaseFile()
     const collection = id("notes")
@@ -1173,7 +1287,7 @@ describe("apply", () => {
         database.close()
         return {
           counted: (yield* Metric.value(
-            Metric.withAttributes(Migrations.migrations, { store: collection, outcome: "migrated" })
+            Metric.withAttributes(Migrations.migrations, { store: "unknown", outcome: "migrated" })
           )).count,
           timed: (yield* Metric.value(Migrations.applyMs)).count
         }
@@ -1334,7 +1448,13 @@ describe("apply", () => {
           expect(lines).toHaveLength(1)
           expect(lines[0]).toMatchObject({
             level: count ? "Warn" : "Info",
-            annotations: { collection, outcome, kept: discard ? 0 : count, dropped: discard ? count : 0 }
+            annotations: {
+              collection: "unknown",
+              store: "unknown",
+              outcome,
+              kept: discard ? 0 : count,
+              dropped: discard ? count : 0
+            }
           })
           expect(JSON.stringify(logs)).not.toContain("private-row-content")
         })

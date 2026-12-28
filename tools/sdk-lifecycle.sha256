@@ -1,7 +1,8 @@
-# https://github.com/smithersai/smithers/tree/00e4e7a05958921c59b8425434b745b26abf4895
+# https://github.com/smithersai/smithers/tree/336083539453b78bc6d6153049e9ea1bdde4ab1a
 c277dceca21f36c9d0f46712cfd382f1c118549dcb78c1f54372d78d9aaa12a5  packages/effect-electric/src/ShapeSource.ts
 4f55db86f513c0215901f90581874db882920bb3c3d4446629213a1b14bc505f  packages/effect-electric/test/ShapeSource.test.ts
-1ef6014db9f60f23851f4bc739a9e18c581cb187191815ff6f3ff0275a2f9377  packages/effect-tanstack-db/src/Collection.ts
+6f5f63ff5aba9c0fed0cf89e9d3855b8aca55cf4b9878907ffb5e14de9e7d0a2  packages/effect-tanstack-db/src/Collection.ts
 cbb624bedaa426e8ba3f7e1e4efee821cdb7de2bdb10f897e4be025d7796b422  packages/effect-tanstack-db/src/internal/oneWriter.ts
-5aaa365e3286cfe5f319e0c6665d0b50793827dfe0961b68781060ccd22d33c9  packages/effect-tanstack-db/test/OneWriter.test.ts
-568d1273645848429c8ad238097585fc11c4d28578054c44e0ad0bfe6c6fd810  packages/effect-tanstack-db/test/SyncRoles.test.ts
+9c091411a1d617450c428f04953d1391029efe68d4c649cf9c1f85c78767428f  packages/effect-tanstack-db/src/internal/telemetry.ts
+ae2ff5270814353f6994c36784e6b37d43c6393b1c52da9aaea8dedf9036a223  packages/effect-tanstack-db/test/OneWriter.test.ts
+ceff37ee82adc130f1964766a9aaeabafaef75fdd7c153acec4056eac92e294e  packages/effect-tanstack-db/test/SyncRoles.test.ts

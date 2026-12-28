@@ -153,14 +153,19 @@ fingerprint.
 
 ## Observability
 
-Each collection's outcome is a log line `device.migrate` (Info; Debug when
-`current`; Warn whenever rows were set aside or dropped, including reset and retirement, since they no
-longer show) with `collection`, `store`, `outcome`, `from`, `to`, `migrated`,
-`kept` and `dropped`, and a count of `device_migrations` by `store` and
-`outcome`. Each row set aside counts in `device_rows_kept` by `store` and
-`reason`; the whole run is a span `device.migrate` and a `device_migrate_ms`
-sample. The outbox's pass counts `outbox_carried`. None carries a row's
-content.
+Check `device_migrations` by `store` and `outcome`, then inspect
+`device_rows_kept` by `store` and `reason`. The latter counts rows set aside
+or discarded. A custom migration refusal counts as `unmigratable`. The
+original reason is available locally in `device_kept` for retained rows.
+
+The `device.migrate` log reports the outcome, versions and counts of migrated,
+kept and dropped rows. Look at Warn for rows set aside or dropped, Debug for
+a current collection and Info for other outcomes. The collection and store
+fields use a public kind from [Collection.TelemetryKinds](api.md#collectiontelemetrykinds)
+or `unknown`. Missing declarations use `undeclared` for the store. Update
+queries that filter on a store id. The application report still includes
+ids. The `device.migrate` span omits the report and failure payloads.
+Use `device_migrate_ms` for run duration and `outbox_carried` for stored writes.
 
 Each local collection's transaction rolls back if `apply` fails, dies or is
 interrupted. Rollback finishes before the interrupted fiber stops, so the host

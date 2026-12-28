@@ -48,26 +48,24 @@ A collection synced from an Electric shape, cleaned up when the scope closes.
   one from the last batch the collection committed, so the batch is asked for
   again: its rows arrive once they all decode, and until then it stops the
   shape again.
-- Each request records one span, `electric.shape.request`, with no row
-  content:
+- Each request records one `electric.shape.request` span.
 
-  | Attribute                       | Is                                                |
-  | ------------------------------- | ------------------------------------------------- |
-  | `electric.collection`           | The collection's `id`.                            |
-  | `electric.shape.live`           | Whether it is a live request.                     |
-  | `electric.shape.request_offset` | The offset it asked from.                         |
-  | `http.response.status_code`     | The status.                                       |
-  | `electric.shape.handle`         | A 2xx's shape handle.                             |
-  | `electric.shape.offset`         | A 2xx's offset: where the next request asks from. |
-  | `electric.shape.bytes`          | A 2xx's body size.                                |
-  | `electric.shape.complete`       | Whether a 2xx's body was a whole batch.           |
-  | `electric.shape.rows`           | The rows a whole batch changes.                   |
+  | Attribute                   | Value                                |
+  | --------------------------- | ------------------------------------ |
+  | `electric.collection`       | Registered public kind or `unknown`. |
+  | `electric.shape.live`       | Whether this is a live request.      |
+  | `electric.shape.phase`      | `first`, `catch-up` or `live`.       |
+  | `http.response.status_code` | HTTP response status.                |
+  | `electric.shape.bytes`      | Bytes read from the batch.           |
+  | `electric.shape.complete`   | Whether the body was a whole batch.  |
+  | `electric.shape.rows`       | Rows changed by a whole batch.       |
 
-  A row that never reached the device shows as a request whose
-  `request_offset` is the `offset` of a batch that wasn't `complete`.
-  Request and eviction spans carry the **full collection id**. Request spans
-  can also carry handles and offsets. Use opaque ids and restrict or redact
-  these attributes before exporting traces to a shared destination.
+  Request and `electric.shape.evict` spans use the same public collection kind.
+  They omit collection ids, query values, handles, offsets and row content.
+  The tracer receives the outcome without the HTTP response or original failure
+  payload. The sync policy and Electric still receive their usual results.
+  Update dashboards that used cursor attributes to group by phase and check
+  `complete` for malformed batches.
 - With `persist`, the collection keeps its rows and Electric's resume state
   (the shape's handle and offset) on the device through
   `@smthrs/effect-tanstack-db`'s `Persistence`. The next program restores the
@@ -192,9 +190,12 @@ A request Electric aborts, and a 4xx or a batch that isn't whole before
 ### Sync metrics and warnings
 
 The following counters work even when nobody reads `sync`. Each carries
-`collection`, the id up to its first `:`. Choose a stable, public prefix
-such as `notes` in `notes:opaque-id`. An id without a colon becomes the
-entire label.
+`collection`, which defaults to `unknown`. To group logs, counters and spans
+by public kind, import `Collection` from `@smthrs/effect-tanstack-db` and apply
+`Effect.provideService(Collection.TelemetryKinds, ["notes"])` when creating
+the collection. This selects `notes` for `notes:opaque-id`. Use only a small
+static list of lowercase ASCII words joined by hyphens, with at most 32
+characters per kind. Unregistered and unqualified ids report `unknown`.
 
 - `ElectricCollection.requestFailures` (`electric_shape_request_failures`)
   counts each `Failed` attempt. Its `status` is the HTTP code or `network`

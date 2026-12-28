@@ -34,6 +34,7 @@
  * @since 0.1.0
  */
 
+import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
 import * as Config from "effect/Config"
 import * as Context from "effect/Context"
@@ -41,7 +42,9 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as FetchHttpClient from "effect/http/FetchHttpClient"
+import * as Headers from "effect/http/Headers"
 import * as HttpClient from "effect/http/HttpClient"
+import * as HttpClientError from "effect/http/HttpClientError"
 import * as HttpClientRequest from "effect/http/HttpClientRequest"
 import * as HttpServerRequest from "effect/http/HttpServerRequest"
 import * as HttpServerResponse from "effect/http/HttpServerResponse"
@@ -50,6 +53,7 @@ import * as Option from "effect/Option"
 import * as Redacted from "effect/Redacted"
 import * as Result from "effect/Result"
 import * as Stream from "effect/Stream"
+import * as Tracer from "effect/Tracer"
 
 /**
  * Where Electric is, and the credentials the proxy adds to every request.
@@ -341,6 +345,64 @@ const caching: ReadonlySet<string> = new Set([
 /** What a `"no-store"` shape's every response says instead. */
 const noStore = { "cache-control": "private, no-store" } as const
 
+const httpReasons = new Set([
+  "TransportError",
+  "EncodeError",
+  "InvalidUrlError",
+  "StatusCodeError",
+  "DecodeError",
+  "EmptyBodyError"
+])
+
+const traceError = (error: unknown) => {
+  try {
+    if (HttpClientError.isHttpClientError(error)) {
+      const tag = error.reason._tag
+      if (httpReasons.has(tag)) return tag
+    }
+  } catch {
+    // Even reading a field on a custom transport failure can throw.
+  }
+  return "REDACTED"
+}
+
+// Header filters protect attributes only. A tracer can retain the response or client error in the Exit.
+const traceExit = (exit: Exit.Exit<unknown, unknown>) => {
+  if (Exit.isSuccess(exit)) return Exit.void
+  // A custom Upstream may die with a raw error. Rebuild only the tracer's copy, including mixed causes.
+  const reasons = exit.cause.reasons.map((reason) => {
+    switch (reason._tag) {
+      case "Fail":
+        return Cause.makeFailReason(traceError(reason.error))
+      case "Die":
+        return Cause.makeDieReason("REDACTED")
+      case "Interrupt":
+        return Cause.makeInterruptReason(reason.fiberId)
+    }
+  })
+  return Exit.failCause(Cause.fromReasons(reasons))
+}
+
+const httpTracer = (kind: "client" | "server") => (host: Tracer.Tracer): Tracer.Tracer =>
+  Tracer.make({
+    context: host.context,
+    span(options) {
+      const span = host.span(options)
+      if (options.kind !== kind) return span
+      const end = span.end.bind(span)
+      const finish: Tracer.Span["end"] = (time, exit) => end(time, traceExit(exit))
+      if (Reflect.set(span, "end", finish)) return span
+      // A tracer can expose a read-only span. Delegate to the original receiver, including lazy ids.
+      return new Proxy<Tracer.Span>(Object.create(span), {
+        get(_, key) {
+          if (key === "end") return finish
+          const value = Reflect.get(span, key)
+          return typeof value === "function" ? value.bind(span) : value
+        }
+      })
+    }
+  })
+
 /**
  * The handler for one shape. Requires the `HttpServerRequest` it answers and
  * the `HttpClient` it calls Electric with, unless the context holds an
@@ -377,10 +439,13 @@ const noStore = { "cache-control": "private, no-store" } as const
  *   `cache-buster` already keep its protocol correct without a cache.
  *
  * Each request records one span, `name`, and once its body has ended one log
- * line, `name`, and one count on `metric`. None of them carries the secret, a
- * where clause or a parameter value, and neither does the HTTP client's span
- * for the call to Electric: its `url.full` and `url.query` show each as
- * `REDACTED`.
+ * line, `name`, and one count on `metric`. The HTTP client's `url.full` and
+ * `url.query` show `REDACTED` for the secret, predicate, predicate values and
+ * browser protocol values. If the host traces headers, the proxy also masks
+ * authorization, Electric headers, ETag and Location on that client span.
+ * Both span exits omit response objects. Failed client calls retain the
+ * HTTP error's reason tag without its request, response or transport cause.
+ * Both spans redact other failure values and defects, preserving interruptions.
  *
  * @category handlers
  * @since 0.1.0
@@ -442,7 +507,7 @@ export const make = <R = never>(
       )
     })
 
-  return Effect.gen(function*() {
+  const handler = Effect.gen(function*() {
     const span = yield* Effect.orDie(Effect.currentSpan)
     const correlationId = span.spanId
     const ownHeaders = { ...own, "x-request-id": correlationId }
@@ -524,7 +589,9 @@ export const make = <R = never>(
     // overlap, so every name appears once and sorting them gives one URL per request whatever the browser's order.
     const parameters: Array<readonly [string, string | Redacted.Redacted<string>]> = []
     for (const [key, value] of incoming) {
-      if (protocolParameters.includes(key) && !parameters.some(([name]) => name === key)) parameters.push([key, value])
+      if (protocolParameters.includes(key) && !parameters.some(([name]) => name === key)) {
+        parameters.push([key, Redacted.make(value)])
+      }
     }
     parameters.push(
       ["table", shape.table],
@@ -555,7 +622,16 @@ export const make = <R = never>(
     // keeping every other fetch option the host set. The redirect itself is refused below.
     const hostInit = yield* Effect.serviceOption(FetchHttpClient.RequestInit)
     const response = yield* client.execute(upstream).pipe(
+      Effect.updateService(Tracer.Tracer, httpTracer("client")),
       Effect.provideService(FetchHttpClient.RequestInit, { ...Option.getOrUndefined(hostInit), redirect: "manual" }),
+      // A host can opt into tracing headers. Electric can repeat resume values in validators and redirect URLs.
+      Effect.updateService(Headers.CurrentRedactedNames, (names) => [
+        ...names,
+        "authorization",
+        /^electric-/i,
+        "etag",
+        "location"
+      ]),
       Effect.option,
       // The browser went away before Electric answered, as it does with a live request it no longer needs.
       Effect.onInterrupt(() => ended(499, "electric", "aborted"))
@@ -756,5 +832,12 @@ export const make = <R = never>(
       status,
       headers: responseHeaders
     })
-  }).pipe(Effect.withSpan(name, { kind: "server" }))
+  })
+  // Restore the host tracer inside the handler so access decisions and validation keep their own spans.
+  return Effect.flatMap(Effect.tracer, (host) =>
+    handler.pipe(
+      Effect.withTracer(host),
+      Effect.withSpan(name, { kind: "server" }),
+      Effect.updateService(Tracer.Tracer, httpTracer("server"))
+    ))
 }

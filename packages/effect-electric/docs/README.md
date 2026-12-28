@@ -35,8 +35,8 @@ plus what syncing needs.
   offset, so `reconnect` starts the shape again from the last batch the
   collection committed: that batch is asked for again too.
 - **Traced.** Each shape request records one span, `electric.shape.request`,
-  with the shape's handle and offset and the batch's row count, and no row
-  content.
+  with the request phase, public collection kind and batch counts. Shape
+  handles, offsets, private ids, query values and rows stay out of these spans.
 - **Sync status as a stream.** `sync` streams each request's outcome and the
   shape stopping, beginning with the latest event.
 - **Write confirmation.** `awaitTxId` waits for a Postgres transaction to

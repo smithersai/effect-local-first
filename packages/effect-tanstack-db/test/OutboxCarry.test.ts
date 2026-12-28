@@ -107,6 +107,7 @@ const nextBuildProgram = <A>(
         mutations: {
           save: (params) => Effect.sync(() => void sent.push(params))
         },
+        telemetryNames: ["save"],
         upgrade: upgradeWrites,
         ...(parked === undefined ? {} : { parked })
       })),
@@ -180,7 +181,7 @@ describe("a write an older build stored", () => {
           sent: sent.map(({ idempotencyKey }) => idempotencyKey),
           parked: yield* outbox.parked,
           counted: (yield* Metric.value(
-            Metric.withAttributes(Outbox.carried, { name: "save", outcome: "parked", reason: "negative" })
+            Metric.withAttributes(Outbox.carried, { name: "save", outcome: "parked", reason: "other" })
           )).count
         }
       })))
@@ -188,7 +189,7 @@ describe("a write an older build stored", () => {
     expect(result.parked).toEqual([{ id: expect.any(String), name: "save", reason: "negative", rows: [note("a", -1)] }])
     expect(result.counted).toBe(1)
     const line = logs.find(({ message }) => (message as Array<unknown>)[0] === "outbox write parked")!
-    expect(line.annotations).toMatchObject({ name: "save", reason: "negative", stage: "upgrade" })
+    expect(line.annotations).toMatchObject({ name: "save", reason: "other", stage: "upgrade" })
     // Never the row's content.
     expect(JSON.stringify(line)).not.toContain("\"text\"")
     // The next program finds it parked still, and discards it.
@@ -284,8 +285,8 @@ describe("a write an older build stored", () => {
     expect(leaving.result).toHaveLength(1)
     // Parked as the outbox upgraded it, then, left by its feature, logged again as it loads: never forgotten silently.
     expect(parkedLines(leaving.logs)).toEqual([
-      { name: "save", reason: "negative", stage: "upgrade" },
-      { name: "save", reason: "negative", stage: "load" }
+      { name: "save", reason: "other", stage: "upgrade" },
+      { name: "save", reason: "other", stage: "load" }
     ])
     const taking = await withLogs(nextBuildProgram(storage, ({ outbox }) => outbox.parked, {
       save: (write) => Effect.sync(() => (offered.push(write), true))
@@ -342,13 +343,38 @@ describe("a storage that fails", () => {
     expect(result).toEqual([])
     expect([...storage.entries.entries()]).toEqual(before)
     const lines = logs.map(({ message, level, annotations }) => [(message as Array<unknown>)[0], level, annotations])
-    // Each by the storage's error name, never its message.
+    // Each by error category, never its message.
     expect(lines).toEqual(expect.arrayContaining([
       ["outbox couldn't upgrade its writes", "Warn", { error: "Error" }],
       ["outbox couldn't read its parked writes", "Warn", { error: "Error" }],
       ["outbox couldn't discard a parked write", "Warn", { error: "Error" }]
     ]))
     expect(JSON.stringify(logs)).not.toContain("quota")
+  })
+
+  test("private names and reasons survive parking and dispatch but never reach logs or metric labels", async () => {
+    const storage = memoryStorage()
+    const name = "private-mutation"
+    const reason = "private-reason"
+    const row = note("private-row", 1)
+    storage.entries.set("tx:private-id", JSON.stringify({ mutationFnName: name, mutations: [{ modified: row }] }))
+    const offered: Array<Outbox.Parked> = []
+    const { logs, result } = await withLogs(nextBuildProgram(
+      storage,
+      ({ outbox }) =>
+        Effect.gen(function*() {
+          const listed = yield* outbox.parked
+          yield* outbox.discard("private-id")
+          return { listed, labels: (yield* Metric.snapshot).map(({ attributes }) => attributes) }
+        }),
+      { [name]: (write) => Effect.sync(() => (offered.push(write), false)) },
+      { ...upgrade, write: () => ({ _tag: "Parked", reason }) }
+    ))
+    expect(result.listed).toEqual([{ name, reason, id: "private-id", rows: [row] }])
+    expect(offered).toEqual(result.listed)
+    expect(storage.entries.has("parked:private-id")).toBe(false)
+    expect(result.labels).toContainEqual({ name: "unknown", outcome: "parked", reason: "other" })
+    expect(JSON.stringify([logs, result.labels])).not.toContain("private-")
   })
 
   test("a stored write that isn't a write is parked under no name, with no rows", async () => {

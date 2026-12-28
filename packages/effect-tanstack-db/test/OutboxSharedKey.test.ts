@@ -200,7 +200,7 @@ describe("a parked value the outbox can't read", () => {
     })
   // Not JSON, JSON that isn't a record, and a record missing each field in turn.
   const malformed: ReadonlyArray<readonly [string, string]> = [
-    ["cut", "{"],
+    ["private-id", "{"],
     ["null", "null"],
     ["text", "\"a private question\""],
     ["no-reason", JSON.stringify({ name: "save", write: "a private question" })],
@@ -241,10 +241,9 @@ describe("a parked value the outbox can't read", () => {
     const unreadable = logs.filter(({ message }) => (message as Array<unknown>)[0] === "outbox parked write unreadable")
     expect(unreadable.every(({ level }) => level === "Warn")).toBe(true)
     // Once as the outbox starts, and once for each of the two times the test lists the parked writes.
-    expect(unreadable.map(({ annotations }) => annotations["id"]).sort()).toEqual(
-      [...malformed, ...malformed, ...malformed].map(([key]) => key).sort()
-    )
-    // The stored value is never logged.
+    expect(unreadable).toHaveLength(3 * malformed.length)
+    expect(unreadable.every(({ annotations }) => !("id" in annotations))).toBe(true)
+    // Neither the key nor the stored value is logged.
     expect(JSON.stringify(logs)).not.toContain("private")
   })
 

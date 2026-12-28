@@ -47,6 +47,7 @@ const start = (options: {
   readonly orderingKeys?: Outbox.Options<never>["orderingKeys"]
   readonly changes?: Outbox.Options<never>["changes"]
   readonly mutation?: Outbox.Mutation<never>
+  readonly telemetryNames?: ReadonlyArray<string>
   readonly notes?: string
   readonly online?: Outbox.Online
   readonly principal?: Outbox.Principal
@@ -68,6 +69,7 @@ const start = (options: {
         ...(options.principal === undefined ? {} : { principal: options.principal }),
         ...(options.upgrade === undefined ? {} : { upgrade: options.upgrade }),
         ...(options.parked === undefined ? {} : { parked: options.parked }),
+        telemetryNames: options.telemetryNames ?? ["save"],
         mutations: {
           save: options.mutation ?? ((params) =>
             Effect.gen(function*() {
@@ -229,6 +231,54 @@ describe("a write", () => {
     expect(refused).toBe(1)
   })
 
+  test("send diagnostics omit unlisted mutation names and bound HTTP status labels", async () => {
+    const name = "private-mutation"
+    const statuses = [99, 100, 200.5, 599, 600, "private-status" as unknown as number]
+    const spans: Array<Tracer.NativeSpan> = []
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options)
+        if (span.name === "outbox.send") spans.push(span)
+        return span
+      }
+    })
+    const { logs, result } = await withLogs(
+      Effect.scoped(Effect.gen(function*() {
+        const notes = yield* Collection.local({ id: id("notes"), schema: Note, getKey: (row) => row.id })
+        const outbox = Context.get(
+          yield* Layer.build(Outbox.layer({
+            start: startOfflineExecutor,
+            collections: { notes },
+            storage: memoryStorage(),
+            leader: single,
+            online: Outbox.Online.always(),
+            mutations: {
+              [name]: ({ idempotencyKey }) =>
+                Effect.fail(new Outbox.Refused({ status: statuses[Number(idempotencyKey)]! }))
+            }
+          })),
+          Outbox.Outbox
+        )
+        for (const key of statuses.keys()) {
+          const write = yield* outbox.transact(
+            name,
+            { idempotencyKey: String(key) },
+            Effect.asVoid(notes.insert(note(String(key), 1)))
+          )
+          yield* Effect.flip(write.settled)
+        }
+        return (yield* Metric.snapshot).map(({ attributes }) => attributes)
+      })).pipe(Effect.provideService(Tracer.Tracer, tracer), Effect.provide(ownMetrics()))
+    )
+    expect(
+      logs.filter(({ message }) => (message as Array<unknown>)[0] === "outbox write refused")
+        .map(({ annotations }) => annotations.status)
+    ).toEqual(["none", "100", "none", "599", "none", "none"])
+    expect(result).toContainEqual({ name: "unknown", status: "none" })
+    expect(spans.map(({ attributes }) => attributes.get("name"))).toEqual(statuses.map(() => "unknown"))
+    expect(JSON.stringify([logs, result])).not.toContain("private-")
+  })
+
   test("whose mutation dies is never sent again, rolls back, and is logged without its error", async () => {
     const world = await setup(["defect"])
     const { result, logs } = await withLogs(Effect.scoped(Effect.gen(function*() {
@@ -265,6 +315,35 @@ describe("a write", () => {
     expect(world.sent.map(({ idempotencyKey }) => idempotencyKey)).toEqual(["a", "a"])
   })
 
+  test("restored writes settle even when their queue times cannot be measured", async () => {
+    const times = [undefined, null, "1", { toString: null }, -1, 0.5, Number.MAX_SAFE_INTEGER, 0]
+    const world = await setup(times.map(() => "ok" as const))
+    const notesId = id("notes")
+    await scoped(Effect.gen(function*() {
+      const { notes, outbox } = yield* start({ ...world, notes: notesId, online: offline() })
+      for (const [index, time] of times.entries()) {
+        const write = yield* save(outbox, notes, note(String(index), 1))
+        yield* write.admitted
+        const key = `tx:${write.id}`
+        const stored = JSON.parse(world.storage.entries.get(key)!)
+        stored.metadata.queuedAt = time
+        world.storage.entries.set(key, JSON.stringify(stored))
+      }
+    }))
+    await scoped(Effect.gen(function*() {
+      yield* start({ ...world, notes: notesId, telemetryNames: [] })
+      yield* Effect.promise(() => until(() => expect(retainedKeys(world.storage)).toEqual([])))
+      const attempts = (outcome: string) =>
+        Metric.value(Metric.withAttributes(Outbox.attempts, { name: "unknown", outcome }))
+      expect((yield* attempts("sent")).count).toBe(times.length)
+      expect((yield* attempts("defect")).count).toBe(0)
+      const queued = yield* Metric.value(Metric.withAttributes(Outbox.queuedMs, { name: "unknown" }))
+      expect(queued.count).toBe(1)
+      expect(Number.isFinite(queued.sum)).toBe(true)
+    }))
+    expect(world.sent.map(({ idempotencyKey }) => idempotencyKey)).toEqual(times.map((_, i) => String(i)))
+  })
+
   test("links every send to the span it was made in", async () => {
     const world = await setup(["ok"])
     const spans: Array<Tracer.NativeSpan> = []
@@ -288,6 +367,52 @@ describe("a write", () => {
     expect(send.attributes.get("attempt")).toBe(1)
     expect(send.attributes.get("outcome")).toBe("sent")
     expect(send.links.map(({ span }) => span.spanId)).toEqual([ask.spanId])
+  })
+
+  test("restored sends link only valid IDs and ignore stored span options", async () => {
+    const traceId = "a".repeat(32)
+    const spanId = "b".repeat(16)
+    const traces = [
+      { traceId, spanId, sampled: false, annotations: "private-annotation" },
+      { traceId: "0".repeat(32), spanId },
+      { traceId, spanId: "0".repeat(16) },
+      { traceId: traceId.toUpperCase(), spanId },
+      { traceId, spanId: spanId.toUpperCase() },
+      { traceId: [traceId], spanId },
+      { traceId, spanId: "private-id" }
+    ]
+    const world = await setup(traces.map(() => "ok" as const))
+    const notesId = id("notes")
+    await scoped(Effect.gen(function*() {
+      const { notes, outbox } = yield* start({ ...world, notes: notesId, online: offline() })
+      for (const [index, trace] of traces.entries()) {
+        const write = yield* save(outbox, notes, note(String(index), 1))
+        yield* write.admitted
+        const key = `tx:${write.id}`
+        const stored = JSON.parse(world.storage.entries.get(key)!)
+        stored.metadata.trace = trace
+        world.storage.entries.set(key, JSON.stringify(stored))
+      }
+    }))
+    const sends: Array<Tracer.NativeSpan> = []
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options)
+        if (span.name === "outbox.send") sends.push(span)
+        return span
+      }
+    })
+    await scoped(
+      Effect.gen(function*() {
+        yield* start({ ...world, notes: notesId })
+        yield* Effect.promise(() => until(() => expect(retainedKeys(world.storage)).toEqual([])))
+      }).pipe(Effect.provideService(Tracer.Tracer, tracer))
+    )
+    expect(world.sent).toHaveLength(traces.length)
+    expect(sends).toHaveLength(traces.length)
+    expect(sends.flatMap(({ links }) => links)).toEqual([
+      { span: Tracer.externalSpan({ traceId, spanId }), attributes: {} }
+    ])
   })
 
   test("whose change TanStack DB refuses fails with MutationRefused, and nothing is stored or sent", async () => {
@@ -1099,6 +1224,11 @@ describe("withdraw", () => {
     expect(
       spans.filter(({ name }) => name === "outbox.withdraw").map(({ attributes }) => attributes.get("outcome"))
     ).toEqual(["gone", "withdrawn"])
+    const withdrawals = spans.filter(({ name }) => name === "outbox.withdraw")
+    expect(withdrawals.map(({ status }) => status._tag === "Ended" && status.exit)).toEqual([
+      Exit.fail("Error"),
+      Exit.void
+    ])
     expect(logs).toContainEqual(expect.objectContaining({
       message: ["outbox write not withdrawn"],
       level: "Debug",
@@ -1438,7 +1568,7 @@ describe("lockLeader", () => {
       logs.filter(({ message }) => (message as Array<unknown>)[0] === "outbox lock refused").map(({ annotations }) =>
         annotations.error
       )
-    ).toEqual(["NotSupportedError", "string"])
+    ).toEqual(["Error", "Error"])
   })
 
   test("a program let go before its lock manager answers answers that it doesn't lead", async () => {
