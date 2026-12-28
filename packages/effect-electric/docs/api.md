@@ -65,6 +65,9 @@ A collection synced from an Electric shape, cleaned up when the scope closes.
 
   A row that never reached the device shows as a request whose
   `request_offset` is the `offset` of a batch that wasn't `complete`.
+  Request and eviction spans carry the **full collection id**. Request spans
+  can also carry handles and offsets. Use opaque ids and restrict or redact
+  these attributes before exporting traces to a shared destination.
 - With `persist`, the collection keeps its rows and Electric's resume state
   (the shape's handle and offset) on the device through
   `@smthrs/effect-tanstack-db`'s `Persistence`. The next program restores the
@@ -186,14 +189,35 @@ type SyncEvent =
 A request Electric aborts, and a 4xx or a batch that isn't whole before
 `Stopped`, report neither `Succeeded` nor `Failed`.
 
-Every `Stopped` is also recorded, whether or not anything reads `sync`: the
-log line `electric.shape.stopped` at Warn with `collection` (the collection's
-kind: its id up to the first `:`), `status` (the HTTP status, or `none`) and
-`error` (the failure's tag or name, never its message), and the counter
-`ElectricCollection.stops` (`electric_shape_stops`) by `collection` and
-`status`. A request that failed and waits on the policy is not recorded here;
-record those where the program's `fetch` is, for example with
-`@smthrs/observability`'s `FetchFailures`.
+### Sync metrics and warnings
+
+The following counters work even when nobody reads `sync`. Each carries
+`collection`, the id up to its first `:`. Choose a stable, public prefix
+such as `notes` in `notes:opaque-id`. An id without a colon becomes the
+entire label.
+
+- `ElectricCollection.requestFailures` (`electric_shape_request_failures`)
+  counts each `Failed` attempt. Its `status` is the HTTP code or `network`
+  for a network failure, including a broken response body.
+- `ElectricCollection.requestRecoveries` (`electric_shape_request_recoveries`)
+  counts a request once when the same request succeeds after retries. Two
+  failed attempts followed by a complete response add two failures and one
+  recovery. Concurrent subset requests count independently. A new session
+  after a stop starts a new request. Use `applied` to confirm installation
+  because decoding can still fail after a transport recovery.
+- `ElectricCollection.stops` (`electric_shape_stops`) counts each `Stopped`
+  with the HTTP `status` or `none`. Exhausting the retry policy counts both
+  the last failed attempt and the stop. A direct 403 counts only a stop.
+
+Invalid HTTP status labels from custom sources are grouped as `other`.
+If you also use `FetchFailures`, the same network failure can appear in
+both sets of metrics. Avoid summing them.
+
+A stop also emits the Warn log `electric.shape.stopped` with `collection`,
+`status` and a fixed `error` category (`FetchError`, `RequestFailed`,
+`Unreadable`, `SchemaError` or `Error`). Parser-supplied names, tags and
+messages stay out of this warning. Treat the original cause on
+`Stopped.error` as sensitive.
 
 ### `ElectricCollection.Delivered<A>`
 

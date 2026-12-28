@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- A stalled 429 or 5xx response body can no longer block `Failed` and the
+  retry policy. New `ElectricCollection.requestFailures` and
+  `ElectricCollection.requestRecoveries` counters track attempts and
+  recovery without a `sync` subscriber. The stop warning now uses fixed
+  error categories. Update filters for custom parser names to match
+  `Error`. The original cause remains available on the event.
+
 - After a persisted collection stops, `evict` waits for its next sync to
   restore and clear the rows.
 - Shape responses omit connection-specific headers, including additional

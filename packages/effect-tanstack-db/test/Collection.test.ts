@@ -2,6 +2,7 @@ import { type SyncConfig, whenSyncAccepted } from "@tanstack/db"
 import { Cause, Effect, Exit, Fiber, Option, Schema, Scope, Stream } from "effect"
 import { describe, expect, test } from "vitest"
 import { Collection } from "../src/index.ts"
+import { release } from "../src/internal/readers.ts"
 import { id, Note, note, withLogs } from "./fixtures.ts"
 
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(program))
@@ -315,7 +316,21 @@ describe("make, over a sync adapter", () => {
     expect(result.rows).toEqual(["a:a"])
   })
 
-  test("logs a failed cleanup by its error's name and the collection's id, and still closes its scope", async () => {
+  test("cleanup logs the collection kind and closes even for an unexpected rejection", async () => {
+    for (const cause of [Object.assign(new Error("private message"), { name: "PrivateName" }), null]) {
+      const { logs } = await withLogs(release({
+        id: "notes:private-account:private-room",
+        cleanup: () => Promise.reject(cause)
+      }))
+      expect(logs).toEqual([{
+        message: ["collection cleanup failed"],
+        level: "Warn",
+        annotations: { collection: "notes", error: "Error" }
+      }])
+    }
+  })
+
+  test("a sync cleanup error preserves an unsuffixed collection id and still closes its scope", async () => {
     const { result, logs } = await withLogs(Effect.gen(function*() {
       const scope = yield* Scope.make()
       const collection = yield* Scope.provide(

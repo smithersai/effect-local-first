@@ -15,6 +15,10 @@ A request that fails on the network, its body breaking off included, or that
 Electric or a proxy answers with a 5xx or 429, is a failure. The collection publishes `Failed` on `sync` (with the
 `status` when there was one), steps the policy with a `ShapeSource.RequestFailed`, waits
 the delay the policy returns, and sends the request again.
+For 5xx and 429 responses the headers are enough. The collection cancels
+the unused body and proceeds even if cancellation stalls or rejects.
+[Sync metrics](api.md#sync-metrics-and-warnings) count failed attempts
+and requests that recover on retry, including when the policy runs forever.
 
 A 4xx other than 429, or a response that can't be read or decoded, is not
 retried: Electric stops the shape (`Stopped`) until `reconnect`. A 2xx whose

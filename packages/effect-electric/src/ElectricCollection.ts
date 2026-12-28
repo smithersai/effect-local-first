@@ -91,13 +91,38 @@ export class SyncFailed extends Data.TaggedError("SyncFailed")<{
  * conversation or a repository after its kind is counted by the kind), and
  * `status`, the HTTP status Electric or a proxy answered, or `none`. Each is
  * also the log line `electric.shape.stopped` at Warn, with the same fields and
- * `error`, the failure's tag or name.
+ * `error`, a fixed failure category.
  *
  * @category metrics
  * @since 0.3.0
  */
 export const stops = Metric.counter("electric_shape_stops", {
   description: "Shapes Electric stopped, by collection kind and HTTP status",
+  incremental: true
+})
+
+/**
+ * Every retryable attempt that emitted `Failed`, by collection kind and HTTP
+ * status (`network` when the request or response body failed).
+ *
+ * @category metrics
+ * @since 0.3.0
+ */
+export const requestFailures = Metric.counter("electric_shape_request_failures", {
+  description: "Failed Electric shape request attempts, by collection kind and HTTP status",
+  incremental: true
+})
+
+/**
+ * Requests that reached `Succeeded` after one or more failed attempts,
+ * counted once per request by collection kind. This measures transport
+ * recovery. The collection's `applied` stream reports installation.
+ *
+ * @category metrics
+ * @since 0.3.0
+ */
+export const requestRecoveries = Metric.counter("electric_shape_request_recoveries", {
+  description: "Electric shape requests that succeeded after retry, by collection kind",
   incremental: true
 })
 
@@ -338,6 +363,7 @@ export function make<A extends Row<unknown>, E = never, R = never>(
         Effect.raceFirst(Effect.sleep(duration), woken.await).pipe(Effect.as(Duration.zero))
       )
     )
+    const kind = options.id.split(":", 1)[0]!
     const source = yield* ShapeSource
     const succeeded = (response: Response) =>
       publish({ _tag: "Succeeded" }).pipe(
@@ -350,14 +376,11 @@ export function make<A extends Row<unknown>, E = never, R = never>(
     const attempt = (url: URL, init: RequestInit | undefined) =>
       Effect.gen(function*() {
         yield* publish({ _tag: "Sent" })
-        const response = yield* source.request(url.href, { ...init }).pipe(
-          Effect.tapError(() => publish({ _tag: "Failed" }))
-        )
+        const response = yield* source.request(url.href, { ...init })
         yield* Effect.annotateCurrentSpan({ "http.response.status_code": response.status })
         if (response.status >= 500 || response.status === 429) {
-          // Its body is read only to free the connection; a body that fails to read changes nothing.
-          yield* Effect.tryPromise(() => response.arrayBuffer()).pipe(Effect.ignore)
-          yield* publish({ _tag: "Failed", status: response.status })
+          // The headers decide the retry. A stalled body or slow cancellation must never hold up the policy.
+          void response.body?.cancel().catch(() => undefined)
           // Its `retry-after` is the least the policy waits before the next attempt.
           const retryAfterMs = SyncPolicy.retryAfterMs(
             response.headers.get("retry-after"),
@@ -388,7 +411,6 @@ export function make<A extends Row<unknown>, E = never, R = never>(
         }
         // A body that breaks off failed on the network.
         const body = yield* Effect.tryPromise({ try: () => response.arrayBuffer(), catch: () => new RequestFailed({}) })
-          .pipe(Effect.tapError(() => publish({ _tag: "Failed" })))
         const rows = rowsIn(new TextDecoder().decode(body))
         // Content-free: Electric's handle and offset, and counts.
         yield* Effect.annotateCurrentSpan({
@@ -413,16 +435,30 @@ export function make<A extends Row<unknown>, E = never, R = never>(
 
     // A request the policy gave up on goes back to Electric as it failed, so Electric stops the shape. So does an
     // unreadable batch, before Electric takes its offset: `reconnect` sends the same request again.
-    const request = (input: RequestInfo | URL, init: RequestInit | undefined) =>
-      attempt(
-        (() => {
-          const url = new URL(String(input))
-          if (source.cacheNamespace !== undefined) url.searchParams.delete("smithers-cache-namespace")
-          return url
-        })(),
-        init
-      ).pipe(
+    const request = (input: RequestInfo | URL, init: RequestInit | undefined) => {
+      const url = new URL(String(input))
+      if (source.cacheNamespace !== undefined) url.searchParams.delete("smithers-cache-namespace")
+      // Concurrent requests for different subsets cannot certify each other's recovery.
+      let failed = false
+      return attempt(url, init).pipe(
+        Effect.tapError(({ status }) => {
+          failed = true
+          return Metric.update(
+            Metric.withAttributes(requestFailures, {
+              collection: kind,
+              status: statusLabel(status, "network")
+            }),
+            1
+          ).pipe(
+            Effect.andThen(publish(status === undefined ? { _tag: "Failed" } : { _tag: "Failed", status }))
+          )
+        }),
         Effect.retry(policy),
+        Effect.tap((answer) =>
+          failed && !(answer instanceof Unreadable) && answer.ok
+            ? Metric.update(Metric.withAttributes(requestRecoveries, { collection: kind }), 1)
+            : Effect.void
+        ),
         Effect.catch((failure) =>
           failure.status === undefined
             ? Effect.fail(failure)
@@ -430,6 +466,7 @@ export function make<A extends Row<unknown>, E = never, R = never>(
         ),
         Effect.flatMap((answer) => answer instanceof Unreadable ? Effect.fail(answer) : Effect.succeed(answer))
       )
+    }
 
     // A stopped shape is a failure the sync policy can't wait out: logged and counted by the collection's kind and
     // the status Electric or a proxy answered, never the shape's URL or a message. It waits for `reconnect`, which ends
@@ -437,18 +474,17 @@ export function make<A extends Row<unknown>, E = never, R = never>(
     // the collection committed. Electric never restarts the shape itself: restarted where it stopped, it would skip a
     // batch whose offset it took before the stop (a row the schema refuses, a parser that throws), and
     // @electric-sql/client 1.5.28 gives up for good after 50 stops in a row or one `MissingHeadersError`.
-    const kind = options.id.split(":", 1)[0]!
     // Whether the current session stopped.
     let halted = false
     const stopped = (error: Error) =>
       Effect.gen(function*() {
         const failure = syncFailed(error)
-        const status = failure.status === undefined ? "none" : String(failure.status)
+        const status = statusLabel(failure.status, "none")
         halted = true
         yield* restart.close
         yield* Metric.update(Metric.withAttributes(stops, { collection: kind, status }), 1)
         yield* Effect.logWarning("electric.shape.stopped").pipe(
-          Effect.annotateLogs({ collection: kind, status, error: nameOf(failure.cause as Error) })
+          Effect.annotateLogs({ collection: kind, status, error: stopCategory(failure.cause) })
         )
         yield* publish({ _tag: "Stopped", error: failure })
         yield* restart.await
@@ -760,8 +796,19 @@ export const statusOf = (failure: unknown): Option.Option<number> => {
   return Option.none()
 }
 
-/** A failure's name: a tagged error's tag, else its name, never its message. */
-const nameOf = (cause: Error): string => "_tag" in cause ? String(cause._tag) : cause.name
+// A custom source may supply a status. Keep arbitrary values out of labels.
+const statusLabel = (status: number | undefined, absent: string): string =>
+  status === undefined ? absent : Number.isInteger(status) && status >= 100 && status < 600 ? String(status) : "other"
+
+// A parser can throw anything, including an Error with row data in its name or tag.
+// Keep the original cause on SyncFailed, but never read those properties for the log.
+const stopCategory = (cause: unknown): string => {
+  if (cause instanceof FetchError) return "FetchError"
+  if (cause instanceof RequestFailed) return "RequestFailed"
+  if (cause instanceof Unreadable) return "Unreadable"
+  if (Schema.isSchemaError(cause)) return "SchemaError"
+  return "Error"
+}
 
 const syncFailed = (cause: Error): SyncFailed =>
   new SyncFailed(cause instanceof FetchError ? { cause, status: cause.status } : { cause })

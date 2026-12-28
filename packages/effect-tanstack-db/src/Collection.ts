@@ -161,7 +161,7 @@ const indexing = { autoIndex: "eager", defaultIndexType: BasicIndex } as const
  * Creates the collection TanStack DB makes from a sync adapter's `options`,
  * checked by `schema`, and cleans it up when the scope closes. Garbage
  * collection is off: the scope owns the lifetime. A cleanup that fails is
- * logged as `collection cleanup failed`, with the collection's id.
+ * logged as `collection cleanup failed` with the collection kind (id up to the first `:`).
  *
  * With `persist`, the collection keeps its rows, and its sync adapter's resume
  * state, through `Persistence`: they are restored before the network answers,

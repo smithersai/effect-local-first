@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- The `collection cleanup failed` warning omits id suffixes after the first
+  `:` and arbitrary error names. Update log filters to use the collection
+  prefix and `SyncCleanupError` or `Error`. Even a null rejection now leaves
+  the scope free to close.
+
 - A database that opens after its layer is interrupted closes on arrival.
 - Closing an idle journal now releases cursor waiters. A journal that ends
   before its first batch reports a load failure.
