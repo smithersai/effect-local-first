@@ -28,6 +28,24 @@ test("counts inserts, partial updates and deletes while accepting every supporte
   expect(rowsIn(JSON.stringify(messages.slice(3)))).toBe(0)
 })
 
+test("a malformed trailing control invalidates the whole batch despite an earlier valid row", () => {
+  const batch = (xip: string) =>
+    JSON.stringify([
+      { key: "a", value: {}, headers: { operation: "insert" } },
+      { headers: { control: "snapshot-end", xmin: "1", xmax: "2", xip_list: [xip] } }
+    ])
+  expect(rowsIn(batch("1"))).toBe(1)
+  expect(rowsIn(batch("x"))).toBeUndefined()
+})
+
+test("accepts nested objects, arrays and nulls in row values so columns can be decoded later", () => {
+  const value = { object: { nested: { list: [1, null, { deep: true }] } }, array: [["a"], null], empty: null }
+  expect(rowsIn(JSON.stringify([
+    { key: "a", value, headers: { operation: "insert" } },
+    { key: "a", value, old_value: value, headers: { operation: "update" } }
+  ]))).toBe(2)
+})
+
 test.each([
   "",
   "[",
