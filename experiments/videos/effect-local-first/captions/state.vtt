@@ -1,0 +1,67 @@
+WEBVTT
+
+1
+00:00:00.300 --> 00:00:07.300
+effect-local-first keeps an app's rows on the device and in
+step with Postgres. This is its state in late December 2026.
+
+2
+00:00:07.700 --> 00:00:12.700
+It is two TypeScript libraries for programs written with Effect. One holds rows on the device.
+
+3
+00:00:12.900 --> 00:00:18.300
+The other syncs those rows from Postgres, through a service called Electric.
+
+4
+00:00:18.700 --> 00:00:23.900
+It left the Smithers monorepo on 30 November.
+Proofs, fuzzing and a safety audit came a week later.
+
+5
+00:00:24.100 --> 00:00:29.300
+Checks on every push followed, and the last commit on main is from 18 December.
+
+6
+00:00:29.700 --> 00:00:34.700
+Neither package is on npm, so there are no downloads to count.
+
+7
+00:00:34.900 --> 00:00:40.300
+User numbers, stars and growth could not be sourced, so they are marked unavailable.
+
+8
+00:00:40.700 --> 00:00:45.500
+You can still use it: install, build, and pack two tarballs from a checkout.
+
+9
+00:00:45.700 --> 00:00:50.800
+Your workspace must also carry the project's
+TanStack patches, which several features need.
+
+10
+00:00:51.200 --> 00:00:57.200
+Meanwhile TanStack DB keeps moving. This project pins version 0.15.1, from 18 October.
+
+11
+00:00:57.400 --> 00:01:02.800
+11 releases have followed, now 1.0 release candidates.
+Upgrading means moving four patches too.
+
+12
+00:01:03.200 --> 00:01:08.800
+Established alternatives are on npm, and the five
+shown have all released since 23 November.
+
+13
+00:01:09.000 --> 00:01:15.300
+Effect alone does not set it apart: LiveStore
+requires Effect, and Jazz supports it as an option.
+
+14
+00:01:15.700 --> 00:01:19.900
+So the state is: built and tested, but not released.
+
+15
+00:01:20.100 --> 00:01:24.300
+One npm command will tell you when that changes.
