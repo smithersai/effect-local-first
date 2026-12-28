@@ -46,6 +46,8 @@ try {
   install(minimal, { ...peers, [db]: dependencies[db] })
   run(process.execPath, ["--input-type=module", "-e", 'import { Collection } from "@smthrs/effect-tanstack-db"; if (typeof Collection.local !== "function") throw Error("Missing collection")'], minimal)
   install(consumer, dependencies)
+  cpSync(join(root, "tools/packed-outbox.mjs"), join(consumer, "packed-outbox.mjs"))
+  run(process.execPath, ["packed-outbox.mjs"], consumer)
   // Resolve the declarations through the installed export map, with no VibeLang tooling in the consumer.
   const typedConsumer = `
     import { SyncPolicy } from "@smthrs/effect-electric"

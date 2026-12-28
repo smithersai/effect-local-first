@@ -48,6 +48,8 @@ The manual [release workflow](.github/workflows/release.yml) verifies the source
 | Safety audit | Complete file inventory for package source and dependency patches | 30 entries, zero digest drift |
 | Batch benchmark | Valid batch count and rejection of a malformed final message | 40 fresh processes per mode, all returned the expected results |
 
+`node tools/packed-consumer.mjs` also checks outbox recovery from a process killed between a committed SQLite write and its acknowledgement. The next process uses a different owner and must leave the queue intact. Reopening as the original owner must replay in admission order with the original keys and values. The first write is attempted twice. The destination uses those keys to apply it once. Reproduce the generated rows with `OUTBOX_SEED=20261228 node tools/packed-consumer.mjs` after `pnpm build`. The test removes both temporary databases on exit.
+
 Run `pnpm test` for the package suites. In `verify/lean`, run `lake build && node differential.ts`. From the root, run `python3 verify/smt/run_smt_suite.py`, `python3 scripts/check-safety-audit.py`, and `node verify/fuzz/transactions.mjs`.
 
 Run `node bench/batch.mjs` after installing dependencies. Each observation times one valid and one malformed 200-message batch after module loading. The cold measurement uses the first call pair in a fresh process. The warm measurement follows 50 untimed pairs in a separate fresh process. The runner alternates mode order and reports median, p95, p99 and IQR in milliseconds per pair. In Cloudflare run `a9226f114b4468ef5f904438`, the median was 13.026 ms cold and 1.376 ms warm.
