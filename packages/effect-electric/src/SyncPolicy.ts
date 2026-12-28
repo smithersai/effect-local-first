@@ -88,8 +88,10 @@ export const retryAfterMs = (header: string | null | undefined, nowMs: number): 
   if (/^\d+$/.test(value)) return Math.min(Number(value) * 1_000, MAX_RETRY_AFTER_MS)
   const date = asctime.test(value) ? `${value} GMT` : httpDate.test(value) ? value : undefined
   if (date === undefined) return undefined
-  const ms = Date.parse(date) - nowMs
-  return Number.isNaN(ms) ? undefined : Math.min(Math.max(0, ms), MAX_RETRY_AFTER_MS)
+  const at = Date.parse(date)
+  // Date.parse rolls 31 Feb over to March. Each form's first number is its day; an unparsed date's day is NaN.
+  if (new Date(at).getUTCDate() !== Number.parseInt(date.replace(/^\D+/, ""), 10)) return undefined
+  return Math.min(Math.max(0, at - nowMs), MAX_RETRY_AFTER_MS)
 }
 
 /**

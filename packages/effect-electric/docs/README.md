@@ -77,8 +77,10 @@ suites need Postgres with logical replication and Electric. They read
 `scripts/test-services.yaml` via `node scripts/test-services.mjs`.
 Each test writes to a scratch schema of its own and drops it. Persisted
 collections run on SQLite files through TanStack DB's own browser persistence
-over `node:sqlite`. A suite skips, with a warning naming the variable, only
-when nothing answers at `ELECTRIC_URL`; any other failure fails it.
+over `node:sqlite`. Under `pnpm test`, a required service that doesn't start or
+answer fails the run. Only when Vitest is run directly does a suite skip, with
+a warning naming the variable, and only when nothing answers at `ELECTRIC_URL`;
+any other failure fails it.
 
 ## Writes
 

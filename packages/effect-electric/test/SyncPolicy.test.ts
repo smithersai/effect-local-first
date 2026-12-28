@@ -93,6 +93,22 @@ test("retry-after is read as delay seconds or an HTTP date, capped, and ignored 
   }
 })
 
+test("retry-after ignores a day its month doesn't have, and still reads a leap day", () => {
+  const now = Date.parse("2026-02-28T10:00:00Z")
+  const impossible = [
+    "Sat, 31 Feb 2026 10:00:00 GMT",
+    "Sun, 29 Feb 2026 10:00:00 GMT",
+    "Fri, 31 Apr 2026 10:00:00 GMT",
+    "Saturday, 31-Feb-26 10:00:00 GMT",
+    "Sat Feb 31 10:00:00 2026",
+    "Fri Apr 31 10:00:00 2026"
+  ]
+  for (const header of impossible) {
+    expect(SyncPolicy.retryAfterMs(header, now), header).toBeUndefined()
+  }
+  expect(SyncPolicy.retryAfterMs("Tue, 29 Feb 2028 10:00:00 GMT", Date.parse("2028-02-29T09:59:30Z"))).toBe(30_000)
+})
+
 test("respectingRetryAfter keeps the schedule delay when retryAfterMs is 0", async () => {
   const policy = SyncPolicy.respectingRetryAfter(Schedule.exponential("250 millis"))
   const waits = await delaysAfter(policy, [

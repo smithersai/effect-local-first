@@ -200,6 +200,10 @@ A request the proxy refuses never reaches Electric:
 | A method other than `GET`             | 405, with `allow: GET`      | none |
 | A `shape` Effect that fails `Refused` | its status, 401, 403 or 503 | none |
 
+An SSE request is refused too: with 503 when the shape has `rowAccess`, and
+otherwise with 400 unless `cache` is `"public"`. See
+[Live requests and authorization](#live-requests-and-authorization).
+
 The proxy calls Electric with `redirect: "manual"`, keeping every other `FetchHttpClient.RequestInit` option the host set, so a fetch transport never follows a redirect with Electric's secret; the redirect, including the status 0 of an opaque one, is a no-store 503. When Electric can't be reached, the proxy answers 502. A defect while deciding the shape or validating row access answers 500 with `x-request-id` and is recorded without its message. `Refused.upstream` identifies a failed host dependency (`database`); other refusals default to `access`. An abandoned shape decision, guarded body read or row-access validation records 499 with `upstream: access` and `outcome: aborted`.
 
 ## What it records
