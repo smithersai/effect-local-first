@@ -271,6 +271,10 @@ writes submit through `source.submit` and settle once the collection has
 committed a batch whose `through` cursor is at least the cursor `submit`
 returned. A submission that interrupts itself rolls back that write and
 reports the interruption through `persisted`. Later writes can still settle.
+If the stream ends or fails, the collection interrupts outstanding submissions
+even while the scope stays open. Writes awaiting an answer or a later cursor
+roll back with `JournalStopped` as the cause of `TransactionFailed`. Calls to
+`reached` still succeed for cursors already committed.
 A source stream that ends or dies before its first batch fails `preload` with
 `Collection.LoadFailed`.
 
@@ -594,7 +598,7 @@ type Mutation<R> = (params: {
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `start`        | The library's entry point: `startOfflineExecutor` from `@tanstack/offline-transactions`.                                                                                                                                                                |
 | `collections`  | The collections writes may change, keyed by a name that never changes: a stored write names its collection by this key, so a write queued by one version of a program is restored into the same collection by the next.                                 |
-| `storage`      | The host storage adapter with atomic `setMany`. In a browser it commits both admission rows in one IndexedDB transaction. The library's own storage probe is skipped.                                                                                   |
+| `storage`      | The host adapter must provide atomic `setMany` and cross-context `withLock`. See [Required storage capabilities](#required-storage-capabilities). The library skips its storage probe.                                                                  |
 | `leader`       | Who leads: a `LeaderElection`, such as `lockLeader`'s. Without one, the library elects with its own `WebLocksLeader`, which never queues: when the leader closes, no other program takes over.                                                          |
 | `online`       | The network detector: the library's `WebOnlineDetector` in a browser, `Online.always()` elsewhere.                                                                                                                                                      |
 | `mutations`    | The named mutations, as Effects run with the services of the fiber that builds the layer.                                                                                                                                                               |
@@ -636,6 +640,42 @@ The outbox throws the library errors with fixed messages, and its
 rules, which never retry an `AbortError` or an error whose message contains
 `400`, `401`, `403` or `422`, never see any other error: an aborted request or
 a status in a message can't stop a write that should be sent again.
+
+#### Required storage capabilities
+
+The host must extend `StorageAdapter` with both `setMany(entries)` and
+`withLock(name, action)`. In a browser, implement `setMany` with one IndexedDB
+transaction and `withLock` with a Web Lock scoped to the outbox database.
+In-memory storage can use an Effect semaphore per lock name.
+
+Admission keeps `outbox:admission-counter` beside its writes. The host's
+`storage.setMany` commits the counter and new write atomically. It resolves only
+after commit and rejects with neither row retained on failure. Recovery
+reconstructs the high-water mark under `leader.withAdmission`. Ordinary admissions
+read only the counter row. Counter metadata remains when the queue empties and
+never reaches mutation callbacks.
+
+Held refresh validates indexed keys together with cached membership against the
+actual rows. A follower that discovers a hold absent from the index keeps it
+through later invalidations and retains repair information. Ownership and removal
+are always decided from the stored row.
+
+Held-index publication takes `storage.withLock("outbox:held", action)` across the
+whole read, row validation and replacement. Every context on the same storage,
+including a disposed predecessor completing a send, must share this non-stealable
+lock until the action settles. This lock is independent of admission and
+leadership, so a late settlement cannot erase a successor hold and a follower
+can discover it from the shared index. Lock acquisition failures leave publication
+dirty for the existing repair path.
+
+Row admission, replacement, deletion and ordering repair take
+`storage.withLock(rowKey, action)`. Clearing takes each stored key's lock before
+deleting it. Different row keys remain independent, so a paused retry cannot
+block an unrelated admission. A retry rereads the authoritative row inside that
+lock. It preserves a persisted hold and admission sequence, leaves a
+terminal receipt terminal, and does not recreate a deleted row. The row lock is
+released before held-index publication acquires its separate lock. A late
+predecessor callback therefore cannot revoke a successor hold or settlement.
 
 ### `Outbox.Outbox`
 
@@ -900,34 +940,3 @@ Live queries retain their last settled window by default. Provide `LiveQuery.inc
 The pinned TanStack DB patch adds only this opt-in publication mode; unconfigured consumers keep its settled-window behavior.
 
 Incremental queries withdraw public rows on a source or demand error while preserving the error receipt. Recoverable sources apply queued changes before publishing again; a fatal demand failure stays empty until its read scope is reopened.
-
-Admission keeps `outbox:admission-counter` beside its writes. The host's required
-`storage.setMany` commits the counter and new write atomically, resolving only
-when committed and rejecting with neither row retained on failure. Recovery
-reconstructs the high-water mark under `leader.withAdmission`; ordinary admissions
-read one counter row rather than every retained write. Counter metadata remains
-when the queue empties and never reaches mutation callbacks. Hosts must implement
-this transaction capability; there is no non-atomic fallback.
-
-Held refresh validates indexed keys together with cached membership against the
-actual rows. A follower that discovers a hold absent from the index keeps it
-through later invalidations and retains repair information. Ownership and removal
-are always decided from the stored row.
-
-Held-index publication takes `storage.withLock("outbox:held", action)` across the
-whole read, row validation and replacement. Every context on the same storage,
-including a disposed predecessor completing a send, must share this non-stealable
-lock until the action settles. The browser host uses a Web Lock scoped to the
-outbox database; memory-only storage uses its own Effect semaphore. This lock is
-independent of admission and leadership, so a late settlement cannot erase a
-successor hold and a follower can discover it from the shared index. Lock
-acquisition failures leave publication dirty for the existing repair path.
-
-Row admission, replacement, deletion and ordering repair take
-`storage.withLock(rowKey, action)`. Clearing takes each stored key's lock before
-deleting it. Different row keys remain independent: a paused retry cannot block
-an unrelated admission. A retry rereads the authoritative row
-inside that lock: it preserves a persisted hold and admission sequence, leaves a
-terminal receipt terminal, and does not recreate a deleted row. The row lock is
-released before held-index publication acquires its separate lock. A late
-predecessor callback therefore cannot revoke a successor hold or settlement.

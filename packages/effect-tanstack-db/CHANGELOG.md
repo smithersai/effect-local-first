@@ -12,6 +12,9 @@
 - A database that opens after its layer is interrupted closes on arrival.
 - Closing an idle journal now releases cursor waiters. A journal that ends
   before its first batch reports a load failure.
+- A journal stream that ends or fails interrupts pending submissions and
+  rolls back their optimistic writes with `JournalStopped` while the scope
+  remains open.
 - A persisted collection using a writer lock requires an explicit id.
 - Rolled-back migrations no longer inflate the retained row count.
 - The outbox calls a mutation only after it claims the write. Withdrawn

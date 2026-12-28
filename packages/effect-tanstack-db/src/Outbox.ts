@@ -27,9 +27,9 @@
  * `withdraw` takes back a write not sent yet, under the same lock a send
  * claims its write with, so a write is never both sent and taken back.
  *
- * The host supplies the library's entry point and storage as arguments
- * (`startOfflineExecutor`, `IndexedDBAdapter`), so this module imports and
- * runs anywhere Effect does.
+ * The host supplies `startOfflineExecutor` and a `StorageAdapter` extended
+ * with atomic `setMany` and cross-context `withLock`, so this module imports
+ * and runs anywhere Effect does.
  *
  * @since 0.2.0
  */
@@ -167,7 +167,7 @@ export interface Options<R> {
    * this key, so a write queued by one version of a program is restored into the same collection by the next.
    */
   readonly collections: Readonly<Record<string, Collection<any, any, any>>>
-  /** Where writes are stored: `new IndexedDBAdapter(...)` in a browser. */
+  /** Host storage must provide both methods below in addition to the library's `StorageAdapter` methods. */
   readonly storage: StorageAdapter & {
     /** Atomically persists the admission counter and its write. A failed batch persists neither row. */
     readonly setMany: (entries: ReadonlyArray<readonly [string, string]>) => Promise<void>

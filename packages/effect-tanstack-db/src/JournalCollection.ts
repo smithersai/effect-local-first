@@ -20,11 +20,10 @@
  * replaced by the synced row without a flicker. A submit that fails rolls the
  * write back.
  *
- * A write still waiting when the source stops rolls back with a
- * {@link JournalStopped}: when the scope closes (its submit is interrupted),
- * when the source's stream fails, or when it ends before reaching the write's
- * cursor. Closing the scope waits for the source's stream to finish its
- * finalizers.
+ * When the scope closes or the source's stream ends or fails, the collection
+ * interrupts outstanding submits. A write still waiting for an answer or its
+ * cursor rolls back with a {@link JournalStopped}. Closing the scope waits for
+ * the submits and the source's stream to finish their finalizers.
  *
  * A reader that must know what the collection has committed, not what the
  * projection holds, asks the collection: `committed` is the cursor of the last
@@ -200,11 +199,15 @@ export const make = <A extends object, K extends Key>(options: {
         waiter.resume()
       }
     }
-    const stop = (run: Session, reason: JournalStopped["reason"]) => {
-      run.stopped ??= new JournalStopped({ id: options.id, reason })
-      for (const waiter of run.waiting) waiter.reject(run.stopped)
-      run.waiting.clear()
-    }
+    // Publish the first reason before interrupting submits so their handlers report the same stop as cursor waiters.
+    const stop = (run: Session, reason: JournalStopped["reason"], notify?: (stopped: JournalStopped) => void) =>
+      Effect.suspend(() => {
+        run.stopped ??= new JournalStopped({ id: options.id, reason })
+        for (const waiter of run.waiting) waiter.reject(run.stopped)
+        run.waiting.clear()
+        notify?.(run.stopped)
+        return Fiber.interruptAll(run.submits)
+      })
 
     const handler = async (
       { transaction }: { readonly transaction: { readonly mutations: ReadonlyArray<Mutation<A, K> & { modified: A }> } }
@@ -243,34 +246,23 @@ export const make = <A extends object, K extends Key>(options: {
                 markReady()
                 advance(on, batch.through)
               })).pipe(
-                Effect.andThen(Effect.sync(() => {
-                  stop(on, "ended")
-                  if (on.applied === undefined) markError(on.stopped)
+                Effect.andThen(stop(on, "ended", (stopped) => {
+                  if (on.applied === undefined) markError(stopped)
                 })),
-                Effect.catchDefect((defect) =>
-                  Effect.sync(() => {
-                    stop(on, "failed")
-                    markError(defect)
-                  })
-                ),
-                Effect.onInterrupt(() => Effect.sync(() => stop(on, "closed")))
+                Effect.catchDefect((defect) => stop(on, "failed", () => markError(defect))),
+                Effect.onInterrupt(() => stop(on, "closed"))
               )
           )
-          // Stop the run first, so a submit interrupted below rolls its write back as `closed`; then wait for the
-          // in-flight submits and the stream's finalizers, so closing the scope waits for the unsubscribe.
-          return () =>
-            run(Effect.suspend(() => {
-              stop(on, "closed")
-              return Effect.andThen(Fiber.interruptAll(on.submits), Fiber.interrupt(fiber))
-            }))
+          // Join the stream's finalizers so closing the scope waits for the unsubscribe.
+          return () => run(Effect.andThen(stop(on, "closed"), Fiber.interrupt(fiber)))
         }
       },
       onInsert: handler as never,
       onUpdate: handler as never,
       onDelete: handler as never
     })
-    // Without a first subscription there is no sync cleanup to release cursor waiters.
-    yield* Effect.addFinalizer(() => Effect.sync(() => stop(current, "closed")))
+    // Before the first subscription there is no sync cleanup to release cursor waiters or pending submits.
+    yield* Effect.addFinalizer(() => stop(current, "closed"))
     return {
       ...collection,
       committed: Effect.sync(() => current.applied),

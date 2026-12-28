@@ -460,6 +460,41 @@ describe("JournalCollection", () => {
       expect(result).toEqual({ reason: "closed", interrupted: true })
     })
 
+    test.each(["ended", "failed"] as const)(
+      "interrupts every pending submit and rolls back before scope closure when the stream has %s",
+      async (reason) => {
+        await run(Effect.gen(function*() {
+          const source = yield* controlled()
+          const started = yield* Deferred.make<void>()
+          let active = 0
+          const collection = yield* journal(source.batches, () =>
+            Effect.gen(function*() {
+              if (++active === 2) yield* Deferred.succeed(started, undefined)
+              return yield* Effect.never
+            }).pipe(Effect.onInterrupt(() => Effect.sync(() => void --active))))
+          yield* collection.preload
+          const first = yield* collection.insert(note("a", 1))
+          const second = yield* collection.insert(note("b", 2))
+          yield* Deferred.await(started).pipe(Effect.timeout(2_000))
+          expect(texts(yield* collection.toArray)).toEqual(["a:a", "b:b"])
+
+          if (reason === "ended") yield* Queue.end(source.queue)
+          else yield* Queue.failCause(source.queue, Cause.die(new Error("projection unreadable")))
+
+          for (const write of [first, second]) {
+            const settled = yield* Effect.exit(write.persisted).pipe(Effect.timeout(2_000))
+            expect(stoppedReason(settled)).toBe(reason)
+          }
+          expect(active).toBe(0)
+          expect(yield* collection.toArray).toEqual([])
+          expect(yield* collection.pendingWrites("a")).toEqual([])
+          expect(yield* collection.pendingWrites("b")).toEqual([])
+          yield* collection.reached(0)
+          expect((yield* Effect.flip(collection.reached(1))).reason).toBe(reason)
+        }))
+      }
+    )
+
     test("H1: a write waiting for a cursor rolls back when the stream fails", async () => {
       const reasons = await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
         const source = yield* controlled()
