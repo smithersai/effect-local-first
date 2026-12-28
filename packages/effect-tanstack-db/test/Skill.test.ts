@@ -37,6 +37,13 @@ test("the module table lists every export of both packages and nothing else", ()
   expect([...listed].sort()).toEqual([...own, ...electric].sort())
 })
 
+test("the API reference imports every public namespace from the package root", () => {
+  const api = read("../docs/api.md")
+  const imported = /import \{([^}]+)\} from "@smthrs\/effect-tanstack-db"/.exec(api)?.[1]
+  const names = imported?.split(",").map((name) => name.trim()).filter(Boolean)
+  expect(names?.sort()).toEqual(Object.keys(Package).sort())
+})
+
 test("the skill names the Query expressions and the errors the package exports", () => {
   const expressions = /`Query` exports ([^.]+)\./.exec(skill)?.[1] ?? ""
   expect(names(expressions).sort()).toEqual(Object.keys(Package.Query).sort())

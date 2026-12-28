@@ -146,10 +146,17 @@ All are `Data.TaggedError`s on `Collection`, so `Effect.catchTag` narrows them.
 | `Outbox` | `@smthrs/effect-tanstack-db` | Durable writes that are sent until they succeed or are refused. | `packages/effect-tanstack-db/docs/api.md` |
 | `Migrations` | `@smthrs/effect-tanstack-db` | Versioned stores, and a lock that fails a test on an unversioned schema change. | `packages/effect-tanstack-db/docs/migrations.md` |
 | `JournalCollection` | `@smthrs/effect-tanstack-db` | A collection projected from a local journal, with optimistic commands. | `packages/effect-tanstack-db/docs/api.md` |
+| `Telemetry` | `@smthrs/effect-tanstack-db` | `withSpan` records the outcome while keeping the original result or failure with the caller. | `packages/effect-tanstack-db/docs/api.md#telemetrywithspan` |
 | `ElectricCollection` | `@smthrs/effect-electric` | A collection synced from a Postgres shape, with a `sync` status stream. | `packages/effect-electric/docs/api.md` |
 | `ShapeProxy` | `@smthrs/effect-electric` | A server route that serves shape requests and holds Electric's secret. | `packages/effect-electric/docs/shape-proxy.md` |
 | `ShapeSource` | `@smthrs/effect-electric` | The sync service. `ShapeSource.layerFaulty()` replaces it in tests. | `packages/effect-electric/docs/api.md` |
 | `SyncPolicy` | `@smthrs/effect-electric` | The retry `Schedule` for failed shape requests. | `packages/effect-electric/docs/sync-policy.md` |
+
+## Tracing device operations
+
+For an adapter that handles private rows, use `operation.pipe(Telemetry.withSpan("device.read"))`. The tracer receives a void success, a generic failure or defect, or an interruption. This filters only the exit of that span. Keep row values, credentials and device identifiers out of span names, attributes, links, events, nested spans and logs.
+
+Collection and mutation labels default to `unknown`. Register a short list of public kinds with `Collection.TelemetryKinds` and public mutation names with the outbox option `telemetryNames`. Use static names such as `notes` and `save-note`. Never derive them from stored writes or tenant identifiers.
 
 ## Electric
 

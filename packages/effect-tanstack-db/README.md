@@ -74,6 +74,14 @@ The [full quickstart](https://github.com/smithersai/effect-local-first/blob/main
 runs from this package's directory in a repository checkout with
 `node examples/quickstart.ts`.
 
+## Tracing device operations
+
+For a read that returns private rows, use `read.pipe(Telemetry.withSpan("device.read"))`.
+The caller receives the original result or failure. The tracer sees the outcome
+without the payload. Keep span attributes, nested spans and logs free of row data.
+See [the tracing contract](docs/api.md#telemetrywithspan) and
+[public collection labels](docs/api.md#collectiontelemetrykinds).
+
 ## Learn more
 
 - [Overview](docs/README.md): what the package guarantees, and how it fits a

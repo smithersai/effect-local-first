@@ -1,9 +1,9 @@
 ---
 title: "API reference"
-description: "Every export of @smthrs/effect-tanstack-db: the Collection, JournalCollection, LiveQuery, Query, Persistence, Outbox and Migrations namespaces, their models, constructors, metrics and errors."
+description: "Public namespaces, constructors, errors, metrics and tracing in @smthrs/effect-tanstack-db."
 ---
 
-The package root exports seven namespaces and nothing else:
+Import the public namespaces from the package root.
 
 ```ts
 import {
@@ -13,7 +13,8 @@ import {
   Migrations,
   Outbox,
   Persistence,
-  Query
+  Query,
+  Telemetry
 } from "@smthrs/effect-tanstack-db"
 ```
 
