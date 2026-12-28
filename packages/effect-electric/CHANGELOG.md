@@ -16,7 +16,8 @@
 - Shape responses omit connection-specific headers, including additional
   names listed in `Connection`.
 - Body faults preserve responses with no body. Retry delays ignore
-  free-form text and interpret all three HTTP date formats in GMT.
+  free-form text and dates that do not exist, such as 31 Feb, and interpret
+  all three HTTP date formats in GMT.
 
 - Electric is called with `redirect: "manual"`, keeping the host's other
   `FetchHttpClient.RequestInit` options. The default fetch transport used to
