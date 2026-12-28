@@ -1,0 +1,8 @@
+{
+  "README.md": [
+    "packages/effect-electric/test/Batch.test.ts",
+    "packages/effect-electric/test/BatchBoundary.test.ts",
+    "packages/effect-electric/test/BatchValidation.test.ts",
+    "packages/effect-electric/test/ShapeReplay.test.ts"
+  ]
+}

@@ -65,3 +65,15 @@ To update, land the source and fixture changes in Smithers first. Copy every
 listed file from the same SDK revision, relative to the linked directory.
 Update both revision links, regenerate the checksums and run `pnpm check` and
 `pnpm test`. Keep client-specific behavior outside the pinned files.
+
+## Tested behavior
+
+The [shape replay tests](packages/effect-electric/test/ShapeReplay.test.ts) check that deleting a row and replacing it under the same key advances the offset. A delivered transaction containing an update and an insert exposes both changes.
+
+Run the linked tests from the repository root after installing dependencies.
+
+```sh
+pnpm --dir packages/effect-electric exec vitest run --maxWorkers=1 --coverage.enabled=false test/Batch.test.ts test/BatchBoundary.test.ts test/BatchValidation.test.ts test/ShapeReplay.test.ts
+```
+
+If you change a linked test, update this page in the same change. [How Smithers checks the links](https://github.com/smithersai/action/blob/2c1ef951d3fdb397325333f7c3a26429e5a315af/docs/impact.md)
